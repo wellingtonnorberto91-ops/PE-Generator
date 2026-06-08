@@ -88,7 +88,7 @@ O **PE Generator** é uma plataforma educacional web voltada para docentes do SE
 ---
 
 ## 3. Estado Atual do Repositório (Commit Mais Recente)
-* **Commit**: Pendente (a ser commitado)
+* **Commit**: `2fd4997` na branch `main`
 * **Mensagem**: *"feat: reordenação de abas, unificação do dossiê em turmas, central de planos e submenu accordion"*
 * **Status**: Estável, compilando com sucesso absoluto, sem erros de tipagem TypeScript ou de runtime.
 * **Link de Produção**: [https://pe-generator-a7f2f.web.app](https://pe-generator-a7f2f.web.app)
