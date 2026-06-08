@@ -1,11 +1,26 @@
-import { Outlet, useNavigate, NavLink } from 'react-router-dom';
-import { LayoutDashboard, Calendar, Users, FileText, FileSignature, Library, Clock, LogOut, Award } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Outlet, useNavigate, NavLink, useLocation } from 'react-router-dom';
+import { LayoutDashboard, Calendar, Users, FileSignature, Library, Clock, LogOut, Award, ChevronDown, ChevronRight } from 'lucide-react';
 import { auth } from '../../firebase/config';
 import { signOut } from 'firebase/auth';
 
 
 export function AppLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [isEvaluationOpen, setIsEvaluationOpen] = useState(location.pathname.startsWith('/evaluation'));
+
+  useEffect(() => {
+    if (location.pathname.startsWith('/evaluation')) {
+      setIsEvaluationOpen(true);
+    }
+  }, [location.pathname]);
+
+  const isSubTabActive = (tabName: string) => {
+    const searchParams = new URLSearchParams(location.search);
+    const currentTab = searchParams.get('tab') || 'atividades';
+    return location.pathname === '/evaluation' && currentTab === tabName;
+  };
 
   const handleLogout = async () => {
     try {
@@ -35,6 +50,7 @@ export function AppLayout() {
         </div>
 
         <nav className="flex-1 p-4 space-y-2">
+          {/* 1. Dashboard */}
           <NavLink to="/" className={navItemClass} end>
             {({ isActive }) => (
               <>
@@ -43,30 +59,18 @@ export function AppLayout() {
               </>
             )}
           </NavLink>
+
+          {/* 2. Turmas */}
           <NavLink to="/classes" className={navItemClass}>
             {({ isActive }) => (
               <>
-                <FileText size={18} className={isActive ? "text-primary" : "text-slate-400"} />
+                <Users size={18} className={isActive ? "text-primary" : "text-slate-400"} />
                 <span className="font-medium text-sm">Turmas</span>
               </>
             )}
           </NavLink>
-          <NavLink to="/schedules" className={navItemClass}>
-            {({ isActive }) => (
-              <>
-                <Clock size={18} className={isActive ? "text-primary" : "text-slate-400"} />
-                <span className="font-medium text-sm">Cronogramas</span>
-              </>
-            )}
-          </NavLink>
-          <NavLink to="/calendars" className={navItemClass}>
-            {({ isActive }) => (
-              <>
-                <Calendar size={18} className={isActive ? "text-primary" : "text-slate-400"} />
-                <span className="font-medium text-sm">Calendários</span>
-              </>
-            )}
-          </NavLink>
+
+          {/* 3. Unidades Curriculares */}
           <NavLink to="/units" className={navItemClass}>
             {({ isActive }) => (
               <>
@@ -75,30 +79,118 @@ export function AppLayout() {
               </>
             )}
           </NavLink>
-          <NavLink to="/students" className={navItemClass}>
+
+          {/* 4. Calendário */}
+          <NavLink to="/calendars" className={navItemClass}>
             {({ isActive }) => (
               <>
-                <Users size={18} className={isActive ? "text-primary" : "text-slate-400"} />
-                <span className="font-medium text-sm">Alunos</span>
+                <Calendar size={18} className={isActive ? "text-primary" : "text-slate-400"} />
+                <span className="font-medium text-sm">Calendário</span>
               </>
             )}
           </NavLink>
-          <NavLink to="/dossier" className={navItemClass}>
+
+          {/* 5. Cronogramas */}
+          <NavLink to="/schedules" className={navItemClass}>
+            {({ isActive }) => (
+              <>
+                <Clock size={18} className={isActive ? "text-primary" : "text-slate-400"} />
+                <span className="font-medium text-sm">Cronogramas</span>
+              </>
+            )}
+          </NavLink>
+
+          {/* 6. Planos de Ensino */}
+          <NavLink to="/teaching-plans" className={navItemClass}>
             {({ isActive }) => (
               <>
                 <FileSignature size={18} className={isActive ? "text-primary" : "text-slate-400"} />
-                <span className="font-medium text-sm">Dossiê Digital</span>
+                <span className="font-medium text-sm">Planos de Ensino</span>
               </>
             )}
           </NavLink>
-          <NavLink to="/evaluation" className={navItemClass}>
-            {({ isActive }) => (
-              <>
-                <Award size={18} className={isActive ? "text-primary" : "text-slate-400"} />
+
+          {/* 7. Atividades e Lançamentos Accordion */}
+          <div className="space-y-1">
+            <button
+              onClick={() => setIsEvaluationOpen(!isEvaluationOpen)}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-md transition-colors cursor-pointer ${
+                location.pathname.startsWith('/evaluation')
+                  ? 'bg-industrial-700 text-white font-semibold shadow-sm'
+                  : 'hover:bg-industrial-700/50 text-slate-300'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <Award size={18} className={location.pathname.startsWith('/evaluation') ? "text-primary" : "text-slate-400"} />
                 <span className="font-medium text-sm">Atividades & Lançamentos</span>
-              </>
+              </div>
+              {isEvaluationOpen ? <ChevronDown size={14} className="text-slate-400" /> : <ChevronRight size={14} className="text-slate-400" />}
+            </button>
+
+            {isEvaluationOpen && (
+              <div className="pl-6 space-y-1 mt-1 border-l-2 border-industrial-750 ml-5 animate-in slide-in-from-top-1 duration-150">
+                <NavLink
+                  to="/evaluation?tab=atividades"
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs transition-colors ${
+                    isSubTabActive('atividades')
+                      ? 'bg-industrial-700/80 text-white font-semibold'
+                      : 'hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></span>
+                  Desafios Práticos
+                </NavLink>
+                
+                <NavLink
+                  to="/evaluation?tab=lancamentos"
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs transition-colors ${
+                    isSubTabActive('lancamentos')
+                      ? 'bg-industrial-700/80 text-white font-semibold'
+                      : 'hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></span>
+                  Grade de Notas
+                </NavLink>
+
+                <NavLink
+                  to="/evaluation?tab=kpis"
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs transition-colors ${
+                    isSubTabActive('kpis')
+                      ? 'bg-industrial-700/80 text-white font-semibold'
+                      : 'hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></span>
+                  KPIs de Turma
+                </NavLink>
+
+                <NavLink
+                  to="/evaluation?tab=plano"
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs transition-colors ${
+                    isSubTabActive('plano')
+                      ? 'bg-industrial-700/80 text-white font-semibold'
+                      : 'hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></span>
+                  Aba Pedagógica
+                </NavLink>
+
+                <NavLink
+                  to="/evaluation?tab=scanner"
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs transition-colors ${
+                    isSubTabActive('scanner')
+                      ? 'bg-industrial-700/80 text-white font-semibold'
+                      : 'hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></span>
+                  Scanner AI
+                </NavLink>
+              </div>
             )}
-          </NavLink>
+          </div>
         </nav>
 
         <div className="p-4 border-t border-industrial-700 text-xs text-slate-500 text-center">

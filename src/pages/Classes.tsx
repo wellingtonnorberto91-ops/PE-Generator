@@ -6,6 +6,7 @@ import { calculateEndDate } from '../features/calendar/engine';
 import { BookOpen, Sparkles, Loader2, Play, Edit3, Plus } from 'lucide-react';
 import { db } from '../firebase/config';
 import { collection, addDoc, getDocs, query, orderBy } from 'firebase/firestore';
+import { StudentsAndDossier } from '../components/classes/StudentsAndDossier';
 
 interface TeachingPlan {
   id?: string;
@@ -45,6 +46,7 @@ export function Classes() {
   const [plans, setPlans] = useState<TeachingPlan[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
+  const [activeSubTab, setActiveSubTab] = useState<'turmas' | 'alunos'>('turmas');
 
   // Form states
   const [tempPlanData, setTempPlanData] = useState<ExtractedTeachingPlan | null>(null);
@@ -230,9 +232,13 @@ export function Classes() {
       <div className="flex justify-between items-center bg-industrial-900/40 p-4 border border-industrial-800 rounded-xl">
         <div>
           <h1 className="text-2xl font-semibold text-white">Turmas</h1>
-          <p className="text-slate-400 mt-1 text-xs">Importe a matriz ou gerencie as turmas ativas e o planejamento de datas.</p>
+          <p className="text-slate-400 mt-1 text-xs">
+            {activeSubTab === 'turmas' 
+              ? 'Importe a matriz ou gerencie as turmas ativas e o planejamento de datas.' 
+              : 'Gerencie a lista de alunos matriculados e preencha as avaliações no Dossiê Digital.'}
+          </p>
         </div>
-        {!tempPlanData && (
+        {!tempPlanData && activeSubTab === 'turmas' && (
           <button
             onClick={() => setShowCreateArea(!showCreateArea)}
             className="px-4 py-2 bg-primary hover:bg-primary/95 text-white border border-primary/20 hover:border-primary/45 rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-1.5 cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
@@ -249,7 +255,33 @@ export function Classes() {
         )}
       </div>
 
-      {/* Sentry AI Zone */}
+      {/* Abas superiores */}
+      <div className="flex border-b border-industrial-800 gap-1.5 pb-[1px]">
+        <button
+          onClick={() => setActiveSubTab('turmas')}
+          className={`px-5 py-2.5 rounded-t-xl text-xs font-bold transition-all border-t border-x cursor-pointer ${
+            activeSubTab === 'turmas'
+              ? 'bg-industrial-800 border-industrial-700 text-white shadow-[0_-2px_6px_rgba(59,130,246,0.05)]'
+              : 'bg-transparent border-transparent hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Turmas Planejadas
+        </button>
+        <button
+          onClick={() => setActiveSubTab('alunos')}
+          className={`px-5 py-2.5 rounded-t-xl text-xs font-bold transition-all border-t border-x cursor-pointer ${
+            activeSubTab === 'alunos'
+              ? 'bg-industrial-800 border-industrial-700 text-white shadow-[0_-2px_6px_rgba(59,130,246,0.05)]'
+              : 'bg-transparent border-transparent hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Alunos & Dossiê Digital
+        </button>
+      </div>
+
+      {activeSubTab === 'turmas' ? (
+        <>
+          {/* Sentry AI Zone */}
       {!tempPlanData && showCreateArea && (
         <div className="bg-industrial-800 border border-industrial-700 rounded-xl p-6 relative overflow-hidden">
           <div className="absolute top-0 right-0 bg-accent/10 text-accent text-xs font-bold px-3 py-1 rounded-bl-lg flex items-center gap-1 border-b border-l border-accent/20">
@@ -597,6 +629,10 @@ export function Classes() {
           </div>
         )}
       </div>
-    </div>
+    </>
+  ) : (
+    <StudentsAndDossier />
+  )}
+</div>
   );
 }

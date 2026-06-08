@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { db } from '../firebase/config';
 import { collection, getDocs, query, orderBy, where, doc, setDoc, getDoc } from 'firebase/firestore';
 import { 
@@ -67,7 +68,21 @@ export function EvaluationPanel() {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [deliveries, setDeliveries] = useState<StudentDelivery[]>([]);
   
+  const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<'atividades' | 'lancamentos' | 'kpis' | 'relatorios' | 'plano' | 'scanner'>('atividades');
+
+  useEffect(() => {
+    const tab = searchParams.get('tab');
+    if (tab && ['atividades', 'lancamentos', 'kpis', 'relatorios', 'plano', 'scanner'].includes(tab)) {
+      setActiveTab(tab as any);
+    }
+  }, [searchParams]);
+
+  const handleTabChange = (tab: any) => {
+    setActiveTab(tab);
+    setSearchParams({ tab });
+  };
+
   const [activeAssessmentPlan, setActiveAssessmentPlan] = useState<any | null>(null);
   const [loadingPlan, setLoadingPlan] = useState(false);
   const [activeReportType, setActiveReportType] = useState<'plano' | 'geral' | 'individual' | 'dossie' | 'criterios' | 'ai_report' | null>(null);
@@ -1123,7 +1138,7 @@ export function EvaluationPanel() {
           ].map(tab => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => handleTabChange(tab.id as any)}
               className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === tab.id 
                   ? 'bg-primary text-white shadow-md' 

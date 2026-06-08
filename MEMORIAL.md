@@ -68,10 +68,27 @@ O **PE Generator** é uma plataforma educacional web voltada para docentes do SE
   * **Gráfico de Gantt Interativo (Overrides):** Habilitamos cliques nos cabeçalhos de dias do cronograma para abrir um popover (modal) de exceções. O docente pode marcar dias como **Feriado**, **Sem Aula** ou **Reposição** com uma nota de texto. Os dados são gravados no Firestore no campo `scheduleOverrides` do plano correspondente. O motor logístico em TypeScript recalcula e desloca dinamicamente a cadeia inteira de aulas na tela ao salvar.
   * **Painel de Analytics de Notas MSEP:** Construímos um painel analítico no rodapé da página de cronogramas que compila as avaliações individuais por capacidade técnica obtidas na coleção `assessments_formativa`. Apresenta uma barra de progresso empilhada (S, NS, D) por capacidade técnica e emite um alerta piscante crítico se a taxa de "Não Satisfatório" (NS) exceder o limite de **30%**.
 
+### J. Reordenação das Abas Principais e Submenu Accordion
+* **O que foi feito**:
+  * Reorganizamos a barra lateral global em [AppLayout.tsx](file:///c:/Users/welli/OneDrive/Documentos/Antigravit/PE%20Generator/src/components/layout/AppLayout.tsx) para seguir a ordem de abas solicitada.
+  * Implementamos um submenu retrátil (Accordion) para **Atividades & Lançamentos**, eliminando a poluição visual e permitindo acessar sub-abas diretamente.
+  * Adicionamos sincronização bidirecional em [EvaluationPanel.tsx](file:///c:/Users/welli/OneDrive/Documentos/Antigravit/PE%20Generator/src/pages/EvaluationPanel.tsx) por meio de query parameters (`?tab=...`), fazendo a URL e a barra lateral conversarem com as abas internas da página de forma transparente.
+
+### K. Consolidação de Alunos & Dossiê Digital em Turmas
+* **O que foi feito**:
+  * Unificamos as antigas telas órfãs de Alunos (`Students.tsx`) e Dossiê Digital (`Dossier.tsx`) no novo componente modular [StudentsAndDossier.tsx](file:///c:/Users/welli/OneDrive/Documentos/Antigravit/PE%20Generator/src/components/classes/StudentsAndDossier.tsx).
+  * Integramos esse painel como a sub-aba superior "Alunos & Dossiê Digital" em [Classes.tsx](file:///c:/Users/welli/OneDrive/Documentos/Antigravit/PE%20Generator/src/pages/Classes.tsx), proporcionando um fluxo de trabalho unificado onde o docente seleciona a turma, matricular alunos e realiza avaliações formativas do dossiê com reconhecimento de voz e IA sem precisar trocar de tela.
+  * O Dossiê Digital agora lê as competências técnicas e socioemocionais reais cadastradas para a turma no Firestore de forma dinâmica, utilizando fallbacks padrões apenas em caso de ausência de dados.
+
+### L. Centralização de Planos de Ensino
+* **O que foi feito**:
+  * Desenvolvemos a nova página [TeachingPlans.tsx](file:///c:/Users/welli/OneDrive/Documentos/Antigravit/PE%20Generator/src/pages/TeachingPlans.tsx) para centralizar a visualização do progresso dos planos de ensino.
+  * Cada turma é listada em formato de cartão com barra de progresso visual de preenchimento dos módulos (módulos gerados por IA vs. pendentes) e botões de atalho para acessar ou iniciar a geração do plano de ensino de cada módulo imediatamente.
+
 ---
 
 ## 3. Estado Atual do Repositório (Commit Mais Recente)
-* **Commit**: `2eb0c67` na branch `main`
-* **Mensagem**: *"feat: Gantt interativo com exceções de datas, aulas por dia letivo e painel analítico MSEP"*
-* **Status**: Estável, hospedado e compilando com sucesso absoluto, sem erros de tipagem TypeScript ou de runtime.
+* **Commit**: Pendente (a ser commitado)
+* **Mensagem**: *"feat: reordenação de abas, unificação do dossiê em turmas, central de planos e submenu accordion"*
+* **Status**: Estável, compilando com sucesso absoluto, sem erros de tipagem TypeScript ou de runtime.
 * **Link de Produção**: [https://pe-generator-a7f2f.web.app](https://pe-generator-a7f2f.web.app)

@@ -42,6 +42,12 @@ interface Holiday {
   description: string;
 }
 
+interface CalendarNote {
+  id?: string;
+  date: string;
+  description: string;
+}
+
 interface Student {
   id: string;
   name: string;
@@ -51,6 +57,7 @@ interface Student {
 export function Schedules() {
   const [plans, setPlans] = useState<TeachingPlan[]>([]);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const [calendarNotes, setCalendarNotes] = useState<CalendarNote[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [selectedModuleIndex, setSelectedModuleIndex] = useState<number>(0);
@@ -191,7 +198,7 @@ export function Schedules() {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const studentSimRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Fetch initial plans and holidays
+  // Fetch initial plans, holidays, and calendar notes
   useEffect(() => {
     const fetchData = async () => {
       try {
@@ -210,6 +217,13 @@ export function Schedules() {
           holidaysData.push(doc.data() as Holiday);
         });
         setHolidays(holidaysData);
+
+        const notesSnapshot = await getDocs(collection(db, 'calendar_notes'));
+        const notesData: CalendarNote[] = [];
+        notesSnapshot.forEach((doc) => {
+          notesData.push(doc.data() as CalendarNote);
+        });
+        setCalendarNotes(notesData);
       } catch (error) {
         console.error("Erro ao carregar dados de cronograma", error);
       } finally {
@@ -673,6 +687,8 @@ export function Schedules() {
                         <th className="p-2 border-r border-industrial-700"></th>
                         {activeModuleDates.map((d, i) => {
                           const override = selectedPlan.scheduleOverrides?.[d];
+                          const dayNote = calendarNotes.find(n => n.date === d);
+                          
                           let overrideBg = '';
                           if (override) {
                             if (override.type === 'holiday') {
@@ -683,16 +699,37 @@ export function Schedules() {
                               overrideBg = 'bg-emerald-600/40 text-emerald-300 font-bold';
                             }
                           }
+
+                          const tooltipParts = [];
+                          if (override) {
+                            const typeLabel = override.type === 'holiday' ? 'Feriado/Recesso' : override.type === 'off-day' ? 'Sem Aula' : 'Reposição';
+                            tooltipParts.push(`${typeLabel}${override.note ? `: ${override.note}` : ''}`);
+                          }
+                          if (dayNote) {
+                            tooltipParts.push(`Agenda: ${dayNote.description}`);
+                          }
+                          if (!override && !dayNote) {
+                            tooltipParts.push('Clique para adicionar exceção');
+                          }
+                          const titleText = tooltipParts.join(' | ');
+
                           return (
                             <th 
                               key={i} 
                               onClick={() => handleOpenOverrideModal(d)}
                               className={`p-1 border-r border-industrial-700 text-center text-[10px] min-w-[24px] cursor-pointer hover:bg-industrial-700 hover:text-white transition-colors relative group select-none ${overrideBg}`}
-                              title={override ? `${override.type === 'holiday' ? 'Feriado/Recesso' : override.type === 'off-day' ? 'Folga/Sem Aula' : 'Aula Reposição'}${override.note ? `: ${override.note}` : ''}` : 'Clique para adicionar exceção'}
+                              title={titleText}
                             >
                               {format(parseISO(d), 'dd')}
+                              
+                              {/* Override indicator: amber dot top-right */}
                               {override && (
-                                <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                                <span className="absolute top-0.5 right-0.5 w-1 h-1 rounded-full bg-amber-400 animate-pulse" />
+                              )}
+                              
+                              {/* Agenda Note indicator: emerald dot top-left */}
+                              {dayNote && (
+                                <span className="absolute top-0.5 left-0.5 w-1 h-1 rounded-full bg-emerald-400 animate-pulse" />
                               )}
                             </th>
                           );
