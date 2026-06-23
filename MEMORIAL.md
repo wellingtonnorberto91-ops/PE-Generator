@@ -85,10 +85,18 @@ O **PE Generator** é uma plataforma educacional web voltada para docentes do SE
   * Desenvolvemos a nova página [TeachingPlans.tsx](file:///c:/Users/welli/OneDrive/Documentos/Antigravit/PE%20Generator/src/pages/TeachingPlans.tsx) para centralizar a visualização do progresso dos planos de ensino.
   * Cada turma é listada em formato de cartão com barra de progresso visual de preenchimento dos módulos (módulos gerados por IA vs. pendentes) e botões de atalho para acessar ou iniciar a geração do plano de ensino de cada módulo imediatamente.
 
+### M. Resolução Definitiva de Travamentos no Seletor de Datas e Cronograma (Silent Skips)
+* **Causa Raiz**: Se o Firebase retornasse um array vazio, um dado nulo ou uma string malformada para `classDays` no passado, o motor de agendamento (`calculateEndDate` e `calculateDetailedSchedule`) sofria um erro em tempo de execução ao tentar iterar com `.some()` sobre algo indefinido ou chamava `.map` incorretamente. Isso causava um efeito em cadeia que quebrava o clique visual nos dias (cores não seguravam). Além disso, havia um *silent skip* no modal `TeachingPlanCreator.tsx` onde, se o usuário não preenchesse a "Data de Início das Aulas" obrigatoriamente, a função pulava o salvamento do cronograma sem avisar, dando a falsa impressão de que os dias de aula selecionados não estavam sendo persistidos.
+* **Solução**: 
+  1. Adicionamos "blindagem" (casting estrito e verificações de tipo com fallback para arrays embutidos `Array.isArray(prev) ? prev : []`) nas funções de `toggleDay` e renderizações condicionais de classes ativas (`className`) em `TeachingPlanCreator.tsx`, `ClassEditor.tsx` e `Classes.tsx`.
+  2. Implementamos `e.preventDefault()` nativo para impedir re-renders colaterais em botões de formulário.
+  3. Tornamos as funções centrais no `engine.ts` completamente resilientes a configurações de dias corrompidas, provendo fallback silencioso de processamento lógico para não crashar o React.
+  4. Adicionamos lógica transacional limpa e alertas explícitos no salvamento: caso faltem preenchimentos (data ou dias da semana), o sistema emite um alerta formal `Atenção: Você não preencheu a Data de Início...` indicando claramente que o cronograma foi ignorado em vez de falhar em silêncio.
+
 ---
 
 ## 3. Estado Atual do Repositório (Commit Mais Recente)
-* **Commit**: `7980c8f` na branch `main`
-* **Mensagem**: *"docs: atualiza hash de commit no memorial"*
-* **Status**: Estável, compilando com sucesso absoluto, sem erros de tipagem TypeScript ou de runtime.
+* **Commit**: `16d87c7` na branch `main`
+* **Mensagem**: *"fix(calendar): bulletproof date selection and schedule generation to prevent silent skips on undefined fields"*
+* **Status**: Estável, hospedado e validado.
 * **Link de Produção**: [https://pe-generator-a7f2f.web.app](https://pe-generator-a7f2f.web.app)
