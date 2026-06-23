@@ -3,12 +3,32 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { isAdmin, syncRolesToFirestore } from './config';
 import { getDoc, setDoc } from 'firebase/firestore';
 
-// Mock firestore functions
+// Mock firebase functions
+vi.mock('firebase/app', () => ({
+  initializeApp: vi.fn(),
+  getApps: vi.fn(() => []),
+  getApp: vi.fn(),
+}));
+
+vi.mock('firebase/auth', () => ({
+  getAuth: vi.fn(() => ({
+    onAuthStateChanged: vi.fn((cb) => {
+      cb(null);
+      return vi.fn();
+    }),
+  })),
+}));
+
+vi.mock('firebase/analytics', () => ({
+  getAnalytics: vi.fn(),
+  isSupported: vi.fn(() => Promise.resolve(false)),
+}));
+
 vi.mock('firebase/firestore', async (importOriginal) => {
   const original = await importOriginal<typeof import('firebase/firestore')>();
   return {
     ...original,
-    getFirestore: vi.fn(),
+    getFirestore: vi.fn(() => ({})),
     doc: vi.fn(),
     getDoc: vi.fn(),
     setDoc: vi.fn(),

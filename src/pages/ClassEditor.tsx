@@ -272,9 +272,15 @@ export function ClassEditor() {
 
   // Weekdays handler
   const toggleDay = (day: number) => {
-    setClassDays(prev => 
-      prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day].sort()
-    );
+    setClassDays(prev => {
+      const current = Array.isArray(prev) ? prev : [];
+      const isSelected = current.some(d => Number(d) === day);
+      if (isSelected) {
+        return current.filter(d => Number(d) !== day);
+      } else {
+        return [...current, day].map(Number).sort();
+      }
+    });
   };
 
   // Modules controls
@@ -555,12 +561,12 @@ export function ClassEditor() {
                 <label className="block text-sm font-medium text-slate-300 mb-3">Dias Letivos na Semana</label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3">
                   {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day, idx) => {
-                    const active = classDays.includes(idx);
+                    const active = (Array.isArray(classDays) ? classDays : []).some(d => Number(d) === idx);
                     return (
                       <button
                         key={day}
                         type="button"
-                        onClick={() => toggleDay(idx)}
+                        onClick={(e) => { e.preventDefault(); toggleDay(idx); }}
                         className={`py-3 px-2 rounded-xl text-xs font-bold border transition-all ${active ? 'bg-primary/20 border-primary text-primary shadow-lg shadow-blue-500/10' : 'bg-industrial-900 border-industrial-700 text-slate-500 hover:text-slate-300 hover:border-industrial-600'}`}
                       >
                         {day}

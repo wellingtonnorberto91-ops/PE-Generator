@@ -36,6 +36,41 @@ const DEFAULT_TECHNICAL = [
   "Aderência a Normas de Segurança (NRs)"
 ];
 
+const extractCapabilities = (planData: any) => {
+  const technical: string[] = [];
+  const socioemotional: string[] = [];
+
+  if (planData.msep) {
+    if (Array.isArray(planData.msep.capacidadesTecnicas)) {
+      technical.push(...planData.msep.capacidadesTecnicas);
+    } else if (Array.isArray(planData.msep.technicalCapabilities)) {
+      technical.push(...planData.msep.technicalCapabilities);
+    }
+    
+    if (Array.isArray(planData.msep.capacidadesSocioemocionais)) {
+      socioemotional.push(...planData.msep.capacidadesSocioemocionais);
+    } else if (Array.isArray(planData.msep.socioemotionalCapabilities)) {
+      socioemotional.push(...planData.msep.socioemotionalCapabilities);
+    }
+  }
+
+  if (Array.isArray(planData.modules)) {
+    planData.modules.forEach((mod: any) => {
+      const techCaps = mod.technicalCapabilities || mod.capacidadesTecnicas || [];
+      techCaps.forEach((c: string) => {
+        if (c && !technical.includes(c)) technical.push(c);
+      });
+
+      const socioCaps = mod.socioemotionalCapabilities || mod.capacidadesSocioemocionais || [];
+      socioCaps.forEach((c: string) => {
+        if (c && !socioemotional.includes(c)) socioemotional.push(c);
+      });
+    });
+  }
+
+  return { technical, socioemotional };
+};
+
 export function Dossier() {
   const [classes, setClasses] = useState<ClassPlan[]>([]);
   const [selectedClass, setSelectedClass] = useState<string>('');
@@ -45,6 +80,10 @@ export function Dossier() {
   
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   
+  // Dynamic capabilities state
+  const [classTechnicalCaps, setClassTechnicalCaps] = useState<string[]>([]);
+  const [classSocioemotionalCaps, setClassSocioemotionalCaps] = useState<string[]>([]);
+
   // Dossier state
   const [dossier, setDossier] = useState<DossierData>({
     technicalCompetencies: DEFAULT_TECHNICAL.map(n => ({ name: n, achieved: false })),
@@ -162,6 +201,35 @@ export function Dossier() {
     fetchClasses();
   }, []);
 
+  // Carregar as capacidades do plano da turma
+  useEffect(() => {
+    if (!selectedClass) {
+      setClassTechnicalCaps([]);
+      setClassSocioemotionalCaps([]);
+      return;
+    }
+    const fetchClassPlan = async () => {
+      try {
+        const docRef = doc(db, 'teaching_plans', selectedClass);
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          const planData = snap.data();
+          const { technical, socioemotional } = extractCapabilities(planData);
+          setClassTechnicalCaps(technical);
+          setClassSocioemotionalCaps(socioemotional);
+        } else {
+          setClassTechnicalCaps([]);
+          setClassSocioemotionalCaps([]);
+        }
+      } catch (e) {
+        console.error("Erro ao carregar plano de ensino da turma", e);
+        setClassTechnicalCaps([]);
+        setClassSocioemotionalCaps([]);
+      }
+    };
+    fetchClassPlan();
+  }, [selectedClass]);
+
   useEffect(() => {
     if (!selectedClass) return;
     const fetchStudents = async () => {
@@ -185,7 +253,7 @@ export function Dossier() {
       )
     : students;
 
-  // Load Dossier
+  // Load Dossier merged with dynamic plan capabilities
   useEffect(() => {
     if (!selectedStudent) return;
     const loadDossier = async () => {
@@ -193,13 +261,32 @@ export function Dossier() {
       try {
         const docRef = doc(db, 'dossiers', selectedStudent.id);
         const snap = await getDoc(docRef);
+        
+        const techList = classTechnicalCaps.length > 0 ? classTechnicalCaps : DEFAULT_TECHNICAL;
+        const socioList = classSocioemotionalCaps.length > 0 ? classSocioemotionalCaps : DEFAULT_SOCIOEMOTIONAL;
+
         if (snap.exists()) {
-          setDossier(snap.data() as DossierData);
-        } else {
-          // Reset to default
+          const savedData = snap.data() as DossierData;
+          
+          const mergedTech = techList.map(name => {
+            const saved = savedData.technicalCompetencies?.find(t => t.name === name);
+            return { name, achieved: saved ? saved.achieved : false };
+          });
+          
+          const mergedSocio = socioList.map(name => {
+            const saved = savedData.socioEmotional?.find(s => s.name === name);
+            return { name, achieved: saved ? saved.achieved : false };
+          });
+
           setDossier({
-            technicalCompetencies: DEFAULT_TECHNICAL.map(n => ({ name: n, achieved: false })),
-            socioEmotional: DEFAULT_SOCIOEMOTIONAL.map(n => ({ name: n, achieved: false })),
+            technicalCompetencies: mergedTech,
+            socioEmotional: mergedSocio,
+            report: savedData.report || ''
+          });
+        } else {
+          setDossier({
+            technicalCompetencies: techList.map(n => ({ name: n, achieved: false })),
+            socioEmotional: socioList.map(n => ({ name: n, achieved: false })),
             report: ''
           });
         }
@@ -210,7 +297,7 @@ export function Dossier() {
       }
     };
     loadDossier();
-  }, [selectedStudent]);
+  }, [selectedStudent, classTechnicalCaps, classSocioemotionalCaps]);
 
   const handleSave = async () => {
     if (!selectedStudent) return;

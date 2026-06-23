@@ -116,9 +116,15 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
   ];
 
   const toggleDay = (day: number) => {
-    setSelectedDays(prev => 
-      prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day].sort()
-    );
+    setSelectedDays(prev => {
+      const current = Array.isArray(prev) ? prev : [];
+      const isSelected = current.some(d => Number(d) === day);
+      if (isSelected) {
+        return current.filter(d => Number(d) !== day);
+      } else {
+        return [...current, day].map(Number).sort();
+      }
+    });
   };
 
   const handleApplyCopilotPlan = (result: { learningContext: string; criteria: string[] }) => {
@@ -552,33 +558,42 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
           return m;
         });
 
-        // Buscar feriados
-        const hSnap = await getDocs(collection(db, 'calendars'));
-        const holidaysList: string[] = [];
-        hSnap.forEach(d => holidaysList.push(d.data().date));
+        // Se há um Cronograma Logístico habilitado (aulas e datas), gera o término e atualiza a Turma
+        if (startDate && selectedDays.length > 0 && aulasPerDay > 0) {
+          // Buscar feriados
+          const hSnap = await getDocs(collection(db, 'calendars'));
+          const holidaysList: string[] = [];
+          hSnap.forEach(d => holidaysList.push(d.data().date));
 
-        // Calcular término do cronograma
-        const result = calculateEndDate({
-          startDate,
-          totalHours,
-          hoursPerDay,
-          classDays: selectedDays,
-          holidays: holidaysList
-        });
+          try {
+            // Calcular término do cronograma
+            const result = calculateEndDate({
+              startDate,
+              totalHours,
+              hoursPerDay,
+              classDays: selectedDays,
+              holidays: holidaysList
+            });
 
-        // 3. Atualizar dados do cronograma na turma correspondente
-        await updateDoc(planRef, {
-          startDate,
-          endDate: result.endDate,
-          hoursPerDay,
-          aulasPerDay,
-          aulaDurationMinutes,
-          classDays: selectedDays,
-          modules: updatedModules
-        });
+            // 3. Atualizar dados do cronograma na turma correspondente
+            await updateDoc(planRef, {
+              startDate,
+              endDate: result.endDate,
+              hoursPerDay,
+              aulasPerDay,
+              aulaDurationMinutes,
+              classDays: selectedDays,
+              modules: updatedModules
+            });
+            alert('Plano de Ensino salvo e cronograma da turma gerado com sucesso!');
+          } catch (calcError: any) {
+            alert('Plano salvo, MAS falha ao gerar cronograma: ' + calcError.message);
+          }
+        } else {
+          alert('Atenção: Você não preencheu a Data de Início ou os Dias de Aula. O cronograma de datas não foi gerado, mas as avaliações foram salvas.');
+        }
       }
 
-      alert('Plano de Ensino salvo e cronograma da turma gerado com sucesso!');
       onClose();
     } catch (e) {
       console.error(e);
@@ -793,9 +808,9 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                     <button 
                       key={d.id} 
                       type="button"
-                      onClick={() => toggleDay(d.id)} 
+                      onClick={(e) => { e.preventDefault(); toggleDay(d.id); }} 
                       className={`px-2 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
-                        selectedDays.includes(d.id) 
+                        (Array.isArray(selectedDays) ? selectedDays : []).some(sd => Number(sd) === d.id) 
                           ? 'bg-primary text-white shadow shadow-blue-500/20' 
                           : 'bg-industrial-900 text-slate-400 border border-industrial-750'
                       }`}

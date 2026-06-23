@@ -44,7 +44,8 @@ export function calculateEndDate(
 
     const override = overrides?.[dateString];
     const isHoliday = override ? (override.type === 'holiday') : holidaySet.has(dateString);
-    const isClass = override ? (override.type === 'class') : (!isHoliday && config.classDays.includes(dayOfWeek));
+    const days = Array.isArray(config.classDays) ? config.classDays : [];
+    const isClass = override ? (override.type === 'class') : (!isHoliday && days.some(d => Number(d) === dayOfWeek));
     const isWeekendDay = isWeekend(currentDate);
 
     let finalType: 'class' | 'holiday' | 'weekend' | 'off-day';
@@ -122,7 +123,8 @@ export function calculateDetailedSchedule(
 
       const override = overrides?.[dateString];
       const isHoliday = override ? (override.type === 'holiday') : holidaySet.has(dateString);
-      const isClass = override ? (override.type === 'class') : (!isHoliday && config.classDays.includes(dayOfWeek));
+      const days = Array.isArray(config.classDays) ? config.classDays : [];
+      const isClass = override ? (override.type === 'class') : (!isHoliday && days.some(d => Number(d) === dayOfWeek));
       const isWeekendDay = isWeekend(currentDate);
 
       let finalType: 'class' | 'holiday' | 'weekend' | 'off-day';

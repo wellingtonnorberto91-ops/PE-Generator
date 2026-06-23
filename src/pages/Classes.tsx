@@ -161,9 +161,15 @@ export function Classes() {
   };
 
   const toggleDay = (day: number) => {
-    setSelectedDays(prev => 
-      prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day].sort()
-    );
+    setSelectedDays(prev => {
+      const current = Array.isArray(prev) ? prev : [];
+      const isSelected = current.some(d => Number(d) === day);
+      if (isSelected) {
+        return current.filter(d => Number(d) !== day);
+      } else {
+        return [...current, day].map(Number).sort();
+      }
+    });
   };
 
   const handleCalculateAndSave = async () => {
@@ -427,7 +433,7 @@ export function Classes() {
                 <label className="block text-sm text-slate-300 mb-2">Dias com Aula</label>
                 <div className="flex gap-2">
                   {weekDays.map(d => (
-                    <button key={d.id} onClick={() => toggleDay(d.id)} className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${selectedDays.includes(d.id) ? 'bg-primary text-white' : 'bg-industrial-900 text-slate-400 border border-industrial-700'}`}>
+                    <button key={d.id} type="button" onClick={(e) => { e.preventDefault(); toggleDay(d.id); }} className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${(Array.isArray(selectedDays) ? selectedDays : []).some(sd => Number(sd) === d.id) ? 'bg-primary text-white' : 'bg-industrial-900 text-slate-400 border border-industrial-700'}`}>
                       {d.label}
                     </button>
                   ))}
