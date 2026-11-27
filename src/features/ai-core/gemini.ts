@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 
 // Initialize the Gemini API using the new official SDK
 const ai = new GoogleGenAI({ apiKey: import.meta.env.VITE_GEMINI_API_KEY || '' });
@@ -246,9 +247,26 @@ export async function extractDataFromFile(file: File, type: ExtractionType): Pro
         contents: fullPrompt
       });
     } else if (isWord) {
-      // .docx — extract raw XML text (zip file). Read as binary and extract text
-      const textContent = await readTextFile(file);
-      const fullPrompt = `${prompt}\n\nAqui está o conteúdo do documento Word (pode conter ruído de formatação XML — ignore e extraia apenas o conteúdo textual):\n${textContent}`;
+      // .docx — extract raw XML text from word/document.xml inside ZIP archive
+      let textContent = '';
+      try {
+        const zip = await JSZip.loadAsync(await file.arrayBuffer());
+        const docXml = zip.file('word/document.xml');
+        if (docXml) {
+          const rawXml = await docXml.async('string');
+          textContent = rawXml
+            .replace(/<\/w:p>/g, '\n')
+            .replace(/<\/w:tr>/g, '\n')
+            .replace(/<\/w:tc>/g, '\t')
+            .replace(/<[^>]+>/g, '')
+            .replace(/[ \t]+/g, ' ')
+            .trim();
+        }
+      } catch {
+        textContent = await readTextFile(file);
+      }
+      if (!textContent) textContent = await readTextFile(file);
+      const fullPrompt = `${prompt}\n\nAqui está o conteúdo extraído do documento Word:\n${textContent}`;
       result = await ai.models.generateContent({
         model: 'gemini-2.5-flash',
         contents: fullPrompt

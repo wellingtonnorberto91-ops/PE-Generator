@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { db } from '../firebase/config';
+import { db, canUserViewPlan } from '../firebase/config';
 import { collection, getDocs, query, orderBy, where, doc, setDoc, getDoc } from 'firebase/firestore';
+import { useAuthAccess } from '../hooks/useAdmin';
 import { 
   correctExamWithAI
 } from '../features/ai-core/gemini';
 import { SentryCopilot } from '../components/layout/SentryCopilot';
+import { showToast } from '../components/ui/Toast';
 import { 
   Award, Sparkles, Save, Printer, Loader2, Plus, Trash2, 
   ClipboardList, TrendingUp, Percent, AlertCircle, Upload, 
@@ -15,6 +17,9 @@ import {
 interface ClassPlan {
   id: string;
   name: string;
+  createdByUid?: string;
+  createdByEmail?: string;
+  editAuthorized?: boolean;
 }
 
 interface Student {
@@ -58,7 +63,12 @@ interface StudentDelivery {
 }
 
 export function EvaluationPanel() {
-  const [classes, setClasses] = useState<ClassPlan[]>([]);
+  const access = useAuthAccess();
+  const [rawClasses, setClasses] = useState<ClassPlan[]>([]);
+  const classes = useMemo(
+    () => rawClasses.filter(c => canUserViewPlan(c, access)),
+    [rawClasses, access]
+  );
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   
   const [selectedPlanDetails, setSelectedPlanDetails] = useState<TeachingPlanDetails | null>(null);
@@ -216,7 +226,15 @@ export function EvaluationPanel() {
         const q = query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'));
         const snap = await getDocs(q);
         const data: ClassPlan[] = [];
-        snap.forEach(d => data.push({ id: d.id, name: d.data().name }));
+        snap.forEach(d =>
+          data.push({
+            id: d.id,
+            name: d.data().name,
+            createdByUid: d.data().createdByUid,
+            createdByEmail: d.data().createdByEmail,
+            editAuthorized: d.data().editAuthorized,
+          })
+        );
         setClasses(data);
         if (data.length > 0) {
           setSelectedClassId(data[0].id);
@@ -449,10 +467,10 @@ export function EvaluationPanel() {
         aiReportText,
         updatedAt: new Date()
       });
-      alert('Painel de Atividades e Resultados salvo com sucesso!');
+      showToast('Painel de Atividades e Resultados salvo com sucesso!', 'success');
     } catch (e) {
       console.error(e);
-      alert('Erro ao salvar os resultados no Firestore.');
+      showToast('Erro ao salvar os resultados no Firestore.', 'error');
     } finally {
       setSaving(false);
     }
@@ -461,7 +479,7 @@ export function EvaluationPanel() {
   // Sincronização Inteligente: Notas de Atividades -> Critérios do Plano de Ensino
   const handleSyncActivitiesToCriteria = async () => {
     if (!activeAssessmentPlan || activities.length === 0 || students.length === 0) {
-      alert("Nenhum plano de ensino ou atividades de avaliação encontradas para sincronizar.");
+      showToast('Nenhum plano de ensino ou atividades de avaliação encontradas para sincronizar.', 'error');
       return;
     }
     
@@ -507,10 +525,10 @@ export function EvaluationPanel() {
       }, { merge: true });
       
       setActiveAssessmentPlan((prev: any) => prev ? { ...prev, tableRows: updatedTableRows } : null);
-      alert("Tabela de critérios do plano de ensino alimentada com as avaliações dos alunos com sucesso!");
+      showToast('Tabela de critérios do plano de ensino alimentada com sucesso!', 'success');
     } catch (e) {
       console.error(e);
-      alert("Erro ao sincronizar dados de avaliação com a tabela de critérios.");
+      showToast('Erro ao sincronizar dados de avaliação com a tabela de critérios.', 'error');
     } finally {
       setSaving(false);
     }

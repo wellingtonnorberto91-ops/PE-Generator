@@ -1,5 +1,83 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Administrador Único do sistema: Wellington.norberto91@gmail.com
+    function isSoleAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email == 'wellington.norberto91@gmail.com' ||
+        request.auth.token.email == 'Wellington.norberto91@gmail.com' ||
+        request.auth.token.admin == true
+      );
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isApprovedUser() {
+      return isSoleAdmin() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        userDoc().status == 'approved'
+      );
+    }
+
+    function hasUserEditPermission() {
+      return isSoleAdmin() || (isApprovedUser() && userDoc().canEdit == true);
+    }
+
+    // Coleção de Usuários e Pré-Cadastros
+    match /users/{uid} {
+      allow read: if isSoleAdmin() || (isAuthenticated() && request.auth.uid == uid);
+      // Permite auto-pré-cadastro apenas como 'user' e 'pending' sem permissão de edição
+      allow create: if isSoleAdmin() || (
+        isAuthenticated() &&
+        request.auth.uid == uid &&
+        request.resource.data.role == 'user' &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.canEdit == false
+      );
+      // Somente o Administrador Único pode aprovar, alterar permissões ou excluir usuários
+      allow update, delete: if isSoleAdmin();
+    }
+
     match /roles/{uid} {
-      allow read, write: if request.auth != null && request.auth.token.admin == true;
+      allow read: if isSoleAdmin() || (isAuthenticated() && request.auth.uid == uid);
+      allow create: if isSoleAdmin() || (
+        isAuthenticated() &&
+        request.auth.uid == uid &&
+        request.resource.data.isAdmin == false
+      );
+      allow update, delete: if isSoleAdmin();
+    }
+
+    // Turmas e Planos de Curso (Visíveis ao criador e ao Admin; edição exige autorização do Admin)
+    match /teaching_plans/{planId} {
+      allow read: if isSoleAdmin() || (
+        isApprovedUser() && (
+          !('createdByUid' in resource.data) ||
+          resource.data.createdByUid == '' ||
+          resource.data.createdByUid == request.auth.uid
+        )
+      );
+      allow create: if isApprovedUser();
+      allow update: if isSoleAdmin() || (
+        isApprovedUser() &&
+        (resource.data.createdByUid == request.auth.uid || !('createdByUid' in resource.data)) &&
+        (hasUserEditPermission() || resource.data.editAuthorized == true)
+      );
+      allow delete: if isSoleAdmin();
+    }
+
+    // Demais coleções pedagógicas para usuários aprovados
+    match /{document=**} {
+      allow read: if isApprovedUser();
+      allow write: if isApprovedUser();
     }
   }
 }

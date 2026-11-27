@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
-import { db } from '../firebase/config';
+import { db, canUserViewPlan } from '../firebase/config';
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
 import { BookOpen, ChevronRight, ChevronDown, Target, Brain, Lightbulb, Info, ShieldCheck, Users, Sparkles } from 'lucide-react';
 import { TeachingPlanCreator } from '../components/Admin/TeachingPlanCreator';
+import { useAuthAccess } from '../hooks/useAdmin';
 
 interface Module {
   name: string;
@@ -34,9 +35,12 @@ interface TeachingPlan {
   totalHours: number;
   modules: Module[];
   msep?: MSEP;
+  createdByUid?: string;
+  createdByEmail?: string;
 }
 
 export function CurricularUnits() {
+  const access = useAuthAccess();
   const [plans, setPlans] = useState<TeachingPlan[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [expandedModule, setExpandedModule] = useState<string | null>(null);
@@ -69,7 +73,8 @@ export function CurricularUnits() {
     fetchPlans();
   }, []);
 
-  const selectedPlan = plans.find(p => p.id === selectedPlanId);
+  const visiblePlans = plans.filter(p => canUserViewPlan(p, access));
+  const selectedPlan = visiblePlans.find(p => p.id === selectedPlanId) || visiblePlans[0];
 
   const toggleModule = (moduleName: string) => {
     setExpandedModule(expandedModule === moduleName ? null : moduleName);
@@ -93,7 +98,7 @@ export function CurricularUnits() {
             onChange={(e) => setSelectedPlanId(e.target.value)}
             className="bg-industrial-900 border border-industrial-700 text-white text-sm rounded-lg focus:ring-primary focus:border-primary block p-2.5 outline-none transition-all"
           >
-            {plans.map(plan => (
+            {visiblePlans.map(plan => (
               <option key={plan.id} value={plan.id}>{plan.name}</option>
             ))}
           </select>

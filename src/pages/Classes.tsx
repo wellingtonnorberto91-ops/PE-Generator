@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dropzone } from '../components/ui/Dropzone';
+import { showToast } from '../components/ui/Toast';
 import { extractDataFromFile, type ExtractedTeachingPlan } from '../features/ai-core/gemini';
 import { calculateEndDate } from '../features/calendar/engine';
-import { BookOpen, Sparkles, Loader2, Play, Edit3, Plus } from 'lucide-react';
-import { db } from '../firebase/config';
-import { collection, addDoc, getDocs, query, orderBy } from 'firebase/firestore';
+import { BookOpen, Sparkles, Loader2, Play, Edit3, Plus, Lock, Unlock } from 'lucide-react';
+import { db, canUserViewPlan, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { collection, addDoc, getDocs, query, orderBy, doc, updateDoc } from 'firebase/firestore';
 import { StudentsAndDossier } from '../components/classes/StudentsAndDossier';
+import { useAuthAccess } from '../hooks/useAdmin';
 
 interface TeachingPlan {
   id?: string;
@@ -16,6 +18,9 @@ interface TeachingPlan {
   endDate: string;
   hoursPerDay: number;
   classDays: number[];
+  createdByUid?: string;
+  createdByEmail?: string;
+  editAuthorized?: boolean;
   modules: { 
     name: string; 
     hours: number;
@@ -43,6 +48,7 @@ interface TeachingPlan {
 
 export function Classes() {
   const navigate = useNavigate();
+  const access = useAuthAccess();
   const [plans, setPlans] = useState<TeachingPlan[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
@@ -122,12 +128,13 @@ export function Classes() {
         }
         setTempPlanData(data);
         setClassName(file.name.split('.')[0]); // Default name
+        showToast('Matriz curricular extraída com sucesso pela Sentry AI!', 'success');
       } else {
-        alert("A IA não conseguiu extrair a Carga Horária e Módulos do documento.");
+        showToast('A IA não conseguiu extrair a Carga Horária e Módulos do documento.', 'error');
       }
     } catch (error: unknown) {
       const err = error as Error;
-      alert(err.message || "Erro ao processar o arquivo.");
+      showToast(err.message || 'Erro ao processar o arquivo.', 'error');
     } finally {
       setLoading(false);
     }
@@ -174,15 +181,15 @@ export function Classes() {
 
   const handleCalculateAndSave = async () => {
     if (!startDate) {
-      alert("Selecione a data de início.");
+      showToast('Selecione a data de início.', 'error');
       return;
     }
     if (selectedDays.length === 0) {
-      alert("Selecione ao menos um dia da semana.");
+      showToast('Selecione ao menos um dia da semana.', 'error');
       return;
     }
     if (!tempPlanData) {
-      alert("Nenhum plano de curso carregado.");
+      showToast('Nenhum plano de curso carregado.', 'error');
       return;
     }
 
@@ -210,11 +217,14 @@ export function Classes() {
         hoursPerDay,
         classDays: selectedDays,
         modules: tempPlanData.modules,
-        msep: tempPlanData.msep || null
+        msep: tempPlanData.msep || null,
+        createdByUid: access.uid || '',
+        createdByEmail: access.email || '',
+        editAuthorized: access.isAdmin,
       };
 
       await addDoc(collection(db, 'teaching_plans'), newPlan);
-      alert(`Turma planejada com sucesso! Fim do curso calculado para: ${result.endDate}`);
+      showToast(`Turma planejada com sucesso! Fim do curso calculado para: ${result.endDate}`, 'success');
       
       // 4. Reset states
       setTempPlanData(null);
@@ -224,7 +234,7 @@ export function Classes() {
       await fetchPlans();
     } catch (error: unknown) {
       const err = error as Error;
-      alert("Erro ao calcular logística: " + err.message);
+      showToast('Erro ao calcular logística: ' + err.message, 'error');
     }
   };
 
@@ -585,53 +595,122 @@ export function Classes() {
 
       {/* Lista de Turmas Salvas */}
       <div className="bg-industrial-800 border border-industrial-700 rounded-xl p-6">
-        <h2 className="text-lg font-medium text-white mb-6">Turmas Planejadas</h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6">
+          <h2 className="text-lg font-medium text-white">Turmas Planejadas</h2>
+          <span className="text-[11px] font-mono text-slate-400">
+            {access.isAdmin
+              ? 'Visão do Administrador Único (Todas as Turmas)'
+              : 'Visão do Docente (Suas Turmas • Edição sob autorização do Admin)'}
+          </span>
+        </div>
         
         {fetching ? (
           <div className="text-center py-8 text-slate-500">Carregando turmas...</div>
-        ) : plans.length === 0 ? (
+        ) : plans.filter(p => canUserViewPlan(p, access)).length === 0 ? (
           <div className="text-center py-12 text-slate-500 border border-dashed border-industrial-700 rounded-lg">
-            Nenhuma turma criada. Faça a importação acima.
+            Nenhuma turma visível para seu perfil. Crie uma turma acima para começar.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {plans.map((p, i) => (
-              <div key={p.id || i} className="bg-industrial-900 border border-industrial-700 p-5 rounded-lg border-l-4 border-l-primary flex flex-col justify-between">
-                <div>
-                  <div className="flex justify-between items-start gap-4 mb-2">
-                    <h3 className="text-white font-medium text-lg leading-snug">{p.name}</h3>
-                    {p.id && (
-                      <button 
-                        onClick={() => navigate(`/classes/edit/${p.id}`)}
-                        className="p-2 bg-industrial-800 hover:bg-industrial-700/80 text-slate-400 hover:text-white rounded-lg border border-industrial-700 hover:border-industrial-600 transition-all flex items-center gap-1.5 text-xs font-bold shadow-sm"
-                        title="Editar Turma"
-                      >
-                        <Edit3 size={14} />
-                        Editar
-                      </button>
-                    )}
+            {plans
+              .filter(p => canUserViewPlan(p, access))
+              .map((p, i) => {
+                const canEditThis = canUserEditPlan(p, access);
+                return (
+                  <div key={p.id || i} className="bg-industrial-900 border border-industrial-700 p-5 rounded-lg border-l-4 border-l-primary flex flex-col justify-between">
+                    <div>
+                      <div className="flex justify-between items-start gap-4 mb-2">
+                        <div>
+                          <h3 className="text-white font-medium text-lg leading-snug">{p.name}</h3>
+                          <p className="text-[10px] font-mono text-slate-500 mt-0.5">
+                            Autor: {p.createdByEmail || SUPER_ADMIN_EMAIL}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {access.isAdmin && p.id && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextAuth = !p.editAuthorized;
+                                try {
+                                  await updateDoc(doc(db, 'teaching_plans', p.id!), {
+                                    editAuthorized: nextAuth,
+                                  });
+                                  setPlans(prev =>
+                                    prev.map(item =>
+                                      item.id === p.id ? { ...item, editAuthorized: nextAuth } : item
+                                    )
+                                  );
+                                  showToast(
+                                    nextAuth
+                                      ? `Edição da turma "${p.name}" liberada pelo Admin!`
+                                      : `Edição da turma "${p.name}" bloqueada pelo Admin.`,
+                                    'success'
+                                  );
+                                } catch (e) {
+                                  console.error(e);
+                                  showToast('Erro ao alterar autorização da turma.', 'error');
+                                }
+                              }}
+                              className={`p-2 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                p.editAuthorized
+                                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                                  : 'bg-industrial-800 border-industrial-700 text-amber-400'
+                              }`}
+                              title="Autorizar ou bloquear edição desta turma pelo docente"
+                            >
+                              {p.editAuthorized ? <Unlock size={13} /> : <Lock size={13} />}
+                              {p.editAuthorized ? 'Edição Liberada' : 'Liberar Edição'}
+                            </button>
+                          )}
+
+                          {p.id && (
+                            <button 
+                              onClick={() => {
+                                if (!canEditThis) {
+                                  showToast(
+                                    `Edição bloqueada: solicite autorização ao Administrador (${SUPER_ADMIN_EMAIL}).`,
+                                    'error'
+                                  );
+                                  return;
+                                }
+                                navigate(`/classes/edit/${p.id}`);
+                              }}
+                              className={`p-2 rounded-lg border transition-all flex items-center gap-1.5 text-xs font-bold shadow-sm cursor-pointer ${
+                                canEditThis
+                                  ? 'bg-industrial-800 hover:bg-industrial-700/80 text-slate-300 hover:text-white border-industrial-700 hover:border-industrial-600'
+                                  : 'bg-industrial-950 text-slate-500 border-industrial-800 opacity-75'
+                              }`}
+                              title={canEditThis ? 'Editar Turma' : 'Edição requer autorização do Administrador'}
+                            >
+                              {canEditThis ? <Edit3 size={14} /> : <Lock size={13} className="text-amber-400" />}
+                              {canEditThis ? 'Editar' : 'Bloqueado'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-4 text-sm mb-4">
+                        <div>
+                          <p className="text-slate-500">Início</p>
+                          <p className="text-slate-200">{new Date(p.startDate + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500">Término Calculado</p>
+                          <p className="text-accent font-medium">{new Date(p.endDate + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500">Carga Horária</p>
+                          <p className="text-slate-200">{p.totalHours}h ({p.hoursPerDay}h/dia)</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500">Módulos</p>
+                          <p className="text-slate-200">{p.modules?.length || 0} extraídos</p>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-4 text-sm mb-4">
-                    <div>
-                      <p className="text-slate-500">Início</p>
-                      <p className="text-slate-200">{new Date(p.startDate + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">Término Calculado</p>
-                      <p className="text-accent font-medium">{new Date(p.endDate + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">Carga Horária</p>
-                      <p className="text-slate-200">{p.totalHours}h ({p.hoursPerDay}h/dia)</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">Módulos</p>
-                      <p className="text-slate-200">{p.modules?.length || 0} extraídos</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
+                );
+              })}
           </div>
         )}
       </div>

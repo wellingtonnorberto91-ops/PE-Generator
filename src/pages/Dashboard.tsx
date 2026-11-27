@@ -1,17 +1,30 @@
 import { useState, useEffect, useMemo } from 'react';
-import { db } from '../firebase/config';
+import { db, canUserViewPlan } from '../firebase/config';
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { useAuthAccess } from '../hooks/useAdmin';
 import { 
   TrendingUp, Users, Calendar, AlertCircle, BarChart2, 
   Activity, BookOpen, Clock, ChevronDown, ShieldAlert, ArrowLeft
 } from 'lucide-react';
+
+interface ClassModule {
+  name: string;
+  hours: number;
+  technicalCapabilities?: string[];
+  capacidadesTecnicas?: string[];
+  socioemotionalCapabilities?: string[];
+  capacidadesSocioemocionais?: string[];
+}
 
 interface ClassPlan {
   id: string;
   name: string;
   startDate?: string;
   endDate?: string;
-  modules?: Array<{ name: string; hours: number }>;
+  hoursPerDay?: number;
+  modules?: ClassModule[];
+  createdByUid?: string;
+  createdByEmail?: string;
 }
 
 interface Student {
@@ -21,12 +34,46 @@ interface Student {
   classId: string;
 }
 
+interface EvaluationDoc {
+  id: string;
+  classId: string;
+  moduleIndex: number;
+  deliveries?: Array<{
+    studentId: string;
+    activityId: string;
+    grade: number;
+    evaluation: 'S' | 'NS' | 'D' | '';
+  }>;
+}
+
+interface FormativaDoc {
+  id: string;
+  planId: string;
+  unitName: string;
+  tableRows?: Array<{
+    capability: string;
+    criterion: string;
+    studentEvaluations?: Record<string, string>;
+  }>;
+}
+
+interface AttendanceRecordDoc {
+  id: string;
+  classId: string;
+  moduleIndex: number;
+  date: string;
+  presentStudentIds?: string[];
+  presentStudentNames?: string[];
+  totalStudents?: number;
+}
+
 interface StudentMetrics {
   id: string;
   name: string;
   ra: string;
   averageGrade: number;
   attendanceRate: number;
+  hasData: boolean;
   status: 'critical' | 'warning' | 'stable';
 }
 
@@ -43,9 +90,17 @@ interface ClassSummary {
 }
 
 export function Dashboard() {
-  const [classes, setClasses] = useState<ClassPlan[]>([]);
+  const access = useAuthAccess();
+  const [rawClasses, setClasses] = useState<ClassPlan[]>([]);
+  const classes = useMemo(
+    () => rawClasses.filter(c => canUserViewPlan(c, access)),
+    [rawClasses, access]
+  );
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [allStudents, setAllStudents] = useState<Student[]>([]);
+  const [evaluationDocs, setEvaluationDocs] = useState<EvaluationDoc[]>([]);
+  const [formativaDocs, setFormativaDocs] = useState<FormativaDoc[]>([]);
+  const [attendanceDocs, setAttendanceDocs] = useState<AttendanceRecordDoc[]>([]);
   const [loading, setLoading] = useState(false);
   
   // Controle de Visualização (Drill-Down)
@@ -56,13 +111,19 @@ export function Dashboard() {
   const [filterTurno, setFilterTurno] = useState<string>('todos');
   const [filterPeriodo, setFilterPeriodo] = useState<string>('todos');
 
-  // Carregar dados de turmas e alunos em lote para alta performance
+  // Carregar dados reais de turmas, alunos, avaliações e chamadas em lote
   useEffect(() => {
     const fetchAllData = async () => {
       setLoading(true);
       try {
-        // 1. Carregar todas as turmas
-        const plansSnap = await getDocs(query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc')));
+        const [plansSnap, studentsSnap, evalSnap, formativaSnap, attendanceSnap] = await Promise.all([
+          getDocs(query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'))),
+          getDocs(collection(db, 'students')),
+          getDocs(collection(db, 'evaluation_data')),
+          getDocs(collection(db, 'assessments_formativa')),
+          getDocs(collection(db, 'attendance_records')),
+        ]);
+
         const loadedClasses: ClassPlan[] = [];
         plansSnap.forEach(d => {
           const docData = d.data();
@@ -71,7 +132,10 @@ export function Dashboard() {
             name: docData.name || 'Sem Nome',
             startDate: docData.startDate,
             endDate: docData.endDate,
-            modules: docData.modules || []
+            hoursPerDay: docData.hoursPerDay || 4,
+            modules: docData.modules || [],
+            createdByUid: docData.createdByUid,
+            createdByEmail: docData.createdByEmail,
           });
         });
         setClasses(loadedClasses);
@@ -79,15 +143,31 @@ export function Dashboard() {
           setSelectedClassId(loadedClasses[0].id);
         }
 
-        // 2. Carregar todos os estudantes de uma vez (evita requisições repetidas)
-        const studentsSnap = await getDocs(collection(db, 'students'));
-        const list: Student[] = [];
+        const studentList: Student[] = [];
         studentsSnap.forEach(d => {
-          list.push({ id: d.id, ...d.data() } as Student);
+          studentList.push({ id: d.id, ...d.data() } as Student);
         });
-        setAllStudents(list);
+        setAllStudents(studentList);
+
+        const evalList: EvaluationDoc[] = [];
+        evalSnap.forEach(d => {
+          evalList.push({ id: d.id, ...d.data() } as EvaluationDoc);
+        });
+        setEvaluationDocs(evalList);
+
+        const formList: FormativaDoc[] = [];
+        formativaSnap.forEach(d => {
+          formList.push({ id: d.id, ...d.data() } as FormativaDoc);
+        });
+        setFormativaDocs(formList);
+
+        const attList: AttendanceRecordDoc[] = [];
+        attendanceSnap.forEach(d => {
+          attList.push({ id: d.id, ...d.data() } as AttendanceRecordDoc);
+        });
+        setAttendanceDocs(attList);
       } catch (e) {
-        console.error("Erro ao carregar dados consolidados no Dashboard", e);
+        console.error('Erro ao carregar dados consolidados no Dashboard', e);
       } finally {
         setLoading(false);
       }
@@ -95,38 +175,114 @@ export function Dashboard() {
     fetchAllData();
   }, []);
 
+  // Helper para calcular nota e frequência reais de um estudante (Opção B: 0 quando sem lançamentos)
+  const computeStudentRealMetrics = (
+    student: Student,
+    classId: string,
+    moduleIdxFilter?: number
+  ): StudentMetrics => {
+    const classPlan = classes.find(c => c.id === classId);
+
+    // 1. Notas em evaluation_data
+    const relevantEvals = evaluationDocs.filter(
+      e => e.classId === classId && (moduleIdxFilter === undefined || e.moduleIndex === moduleIdxFilter)
+    );
+
+    const grades: number[] = [];
+    relevantEvals.forEach(ev => {
+      (ev.deliveries || []).forEach(del => {
+        if (del.studentId === student.id && (del.grade > 0 || del.evaluation !== '')) {
+          if (del.grade > 0) {
+            grades.push(del.grade);
+          } else if (del.evaluation === 'D') {
+            grades.push(95);
+          } else if (del.evaluation === 'S') {
+            grades.push(75);
+          } else if (del.evaluation === 'NS') {
+            grades.push(35);
+          }
+        }
+      });
+    });
+
+    // Fallback para avaliações lançadas diretamente na matriz formativa (assessments_formativa)
+    if (grades.length === 0) {
+      const targetUnitName =
+        moduleIdxFilter !== undefined ? classPlan?.modules?.[moduleIdxFilter]?.name : undefined;
+      const relevantFormativas = formativaDocs.filter(
+        f => f.planId === classId && (!targetUnitName || f.unitName === targetUnitName)
+      );
+      relevantFormativas.forEach(f => {
+        (f.tableRows || []).forEach(row => {
+          const concept = row.studentEvaluations?.[student.id];
+          if (concept === 'D') grades.push(95);
+          else if (concept === 'S') grades.push(75);
+          else if (concept === 'NS') grades.push(35);
+        });
+      });
+    }
+
+    const hasEvaluation = grades.length > 0;
+    const averageGrade = hasEvaluation
+      ? Math.round(grades.reduce((a, b) => a + b, 0) / grades.length)
+      : 0;
+
+    // 2. Frequência real em attendance_records
+    const relevantAttendance = attendanceDocs.filter(
+      a => a.classId === classId && (moduleIdxFilter === undefined || a.moduleIndex === moduleIdxFilter)
+    );
+
+    const hasAttendance = relevantAttendance.length > 0;
+    let attendanceRate = 0;
+    if (hasAttendance) {
+      let presentSessions = 0;
+      relevantAttendance.forEach(rec => {
+        const isPresent =
+          (rec.presentStudentIds || []).includes(student.id) ||
+          (rec.presentStudentNames || []).includes(student.name);
+        if (isPresent) presentSessions++;
+      });
+      attendanceRate = Math.round((presentSessions / relevantAttendance.length) * 100);
+    }
+
+    const hasData = hasEvaluation || hasAttendance;
+    let status: 'critical' | 'warning' | 'stable' = 'stable';
+
+    if (hasData) {
+      const lowAttendance = hasAttendance && attendanceRate < 75;
+      const warnAttendance = hasAttendance && attendanceRate < 85;
+      const lowGrade = hasEvaluation && averageGrade < 50;
+      const warnGrade = hasEvaluation && averageGrade < 70;
+
+      if (lowAttendance || lowGrade) {
+        status = 'critical';
+      } else if (warnAttendance || warnGrade) {
+        status = 'warning';
+      }
+    }
+
+    return {
+      id: student.id,
+      name: student.name,
+      ra: student.ra,
+      averageGrade,
+      attendanceRate,
+      hasData,
+      status,
+    };
+  };
+
   // Filtrar estudantes pertencentes à turma selecionada na Visão Turma
   const classStudents = useMemo(() => {
     if (!selectedClassId) return [];
     return allStudents.filter(s => s.classId === selectedClassId);
   }, [allStudents, selectedClassId]);
 
-  // Consolidar métricas para cada estudante da turma selecionada (Visão Turma)
+  // Consolidar métricas reais para cada estudante da turma selecionada (Visão Turma)
   const studentMetrics = useMemo<StudentMetrics[]>(() => {
     if (classStudents.length === 0) return [];
-
-    return classStudents.map(s => {
-      const charSum = s.name.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-      const simulatedAverage = 35 + (charSum % 64); 
-      const simulatedAttendance = 62 + (charSum % 39);
-
-      let status: 'critical' | 'warning' | 'stable' = 'stable';
-      if (simulatedAttendance < 75 || simulatedAverage < 50) {
-        status = 'critical';
-      } else if (simulatedAttendance < 85 || simulatedAverage < 70) {
-        status = 'warning';
-      }
-
-      return {
-        id: s.id,
-        name: s.name,
-        ra: s.ra,
-        averageGrade: Math.round(simulatedAverage),
-        attendanceRate: Math.round(simulatedAttendance),
-        status
-      };
-    });
-  }, [classStudents]);
+    return classStudents.map(s => computeStudentRealMetrics(s, selectedClassId, selectedModuleIndex));
+  }, [classStudents, selectedClassId, selectedModuleIndex, evaluationDocs, formativaDocs, attendanceDocs, classes]);
 
   // Métricas Consolidadas para a Turma Selecionada (Visão Turma)
   const activeClassSummary = useMemo(() => {
@@ -152,7 +308,7 @@ export function Dashboard() {
     };
   }, [studentMetrics]);
 
-  // Consolidar métricas de TODAS as turmas para a Visão Geral (Macro)
+  // Consolidar métricas reais de TODAS as turmas para a Visão Geral (Macro)
   const allClassSummaries = useMemo<ClassSummary[]>(() => {
     return classes.map(c => {
       const classStuds = allStudents.filter(s => s.classId === c.id);
@@ -171,20 +327,7 @@ export function Dashboard() {
         };
       }
 
-      const metrics = classStuds.map(s => {
-        const charSum = s.name.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-        const simulatedAverage = 35 + (charSum % 64);
-        const simulatedAttendance = 62 + (charSum % 39);
-
-        let status: 'critical' | 'warning' | 'stable' = 'stable';
-        if (simulatedAttendance < 75 || simulatedAverage < 50) {
-          status = 'critical';
-        } else if (simulatedAttendance < 85 || simulatedAverage < 70) {
-          status = 'warning';
-        }
-
-        return { averageGrade: simulatedAverage, attendanceRate: simulatedAttendance, status };
-      });
+      const metrics = classStuds.map(s => computeStudentRealMetrics(s, c.id));
 
       const totalGrade = metrics.reduce((acc, m) => acc + m.averageGrade, 0);
       const totalAttendance = metrics.reduce((acc, m) => acc + m.attendanceRate, 0);
@@ -214,19 +357,17 @@ export function Dashboard() {
         deviation: Math.round(deviation * 10) / 10
       };
     });
-  }, [classes, allStudents]);
+  }, [classes, allStudents, evaluationDocs, formativaDocs, attendanceDocs]);
 
   // Aplicar Filtros Globais na Visão Geral
   const filteredClassSummaries = useMemo(() => {
     return allClassSummaries.filter(cs => {
-      // Filtragem por Turno simulada baseada na nomenclatura das turmas (ex: "MANHÃ" ou "TARDE")
       if (filterTurno !== 'todos') {
         const nameUpper = cs.name.toUpperCase();
         if (filterTurno === 'manha' && !nameUpper.includes('MANHÃ') && !nameUpper.includes('MATUTINO')) return false;
         if (filterTurno === 'tarde' && !nameUpper.includes('TARDE') && !nameUpper.includes('VESPERTINO')) return false;
         if (filterTurno === 'noite' && !nameUpper.includes('NOITE') && !nameUpper.includes('NOTURNO')) return false;
       }
-      // Filtragem por Semestre/Período
       if (filterPeriodo !== 'todos') {
         const nameUpper = cs.name.toUpperCase();
         if (filterPeriodo === '1' && !nameUpper.includes('1º') && !nameUpper.includes('1/') && !nameUpper.includes('MÓDULO 1')) return false;
@@ -263,71 +404,162 @@ export function Dashboard() {
       .sort((a, b) => b.averageGrade - a.averageGrade);
   }, [filteredClassSummaries]);
 
-  // Ranking de Disciplinas Gargalo da Instituição (Consolidado de turmas/módulos)
+  // Ranking Real de Disciplinas/Módulos da Instituição
   const globalDisciplinesGargalos = useMemo(() => {
-    const list = [
-      { name: 'Cálculo de Parâmetros de Processo', average: 46, code: 'CPP-01', reprovRate: 28 },
-      { name: 'Manipulação de Estruturas de Dados Complexas', average: 44, code: 'MEDC-02', reprovRate: 32 },
-      { name: 'Metrologia Dimensional Aplicada', average: 61, code: 'MDA-03', reprovRate: 15 },
-      { name: 'Desenho Técnico Assistido por Computador', average: 78, code: 'DTAC-04', reprovRate: 8 },
-      { name: 'Algoritmos e Lógica de Programação', average: 75, code: 'ALP-05', reprovRate: 10 }
-    ];
-    return list.sort((a, b) => b.reprovRate - a.reprovRate);
-  }, []);
+    const moduleStats: Array<{ name: string; average: number; code: string; reprovRate: number }> = [];
+
+    classes.forEach(c => {
+      (c.modules || []).forEach((m, idx) => {
+        const ev = evaluationDocs.find(e => e.classId === c.id && e.moduleIndex === idx);
+        const form = formativaDocs.find(f => f.planId === c.id && f.unitName === m.name);
+
+        let totalChecks = 0;
+        let failedChecks = 0;
+        let gradeSum = 0;
+
+        if (ev && ev.deliveries && ev.deliveries.length > 0) {
+          ev.deliveries.forEach(d => {
+            if (d.grade > 0 || d.evaluation !== '') {
+              totalChecks++;
+              gradeSum += d.grade;
+              if (d.evaluation === 'NS' || (d.grade > 0 && d.grade < 50)) {
+                failedChecks++;
+              }
+            }
+          });
+        } else if (form && form.tableRows) {
+          form.tableRows.forEach(r => {
+            Object.values(r.studentEvaluations || {}).forEach(val => {
+              if (val === 'D' || val === 'S' || val === 'NS') {
+                totalChecks++;
+                gradeSum += val === 'D' ? 95 : val === 'S' ? 75 : 35;
+                if (val === 'NS') failedChecks++;
+              }
+            });
+          });
+        }
+
+        const reprovRate = totalChecks > 0 ? Math.round((failedChecks / totalChecks) * 100) : 0;
+        const average = totalChecks > 0 ? Math.round(gradeSum / totalChecks) : 0;
+        const code = `UC-${idx + 1}`;
+
+        moduleStats.push({
+          name: `${m.name} (${c.name})`,
+          average,
+          code,
+          reprovRate,
+        });
+      });
+    });
+
+    return moduleStats.sort((a, b) => b.reprovRate - a.reprovRate).slice(0, 6);
+  }, [classes, evaluationDocs, formativaDocs]);
 
   // Alunos Críticos (Visão Turma)
   const criticalStudents = useMemo(() => {
     return studentMetrics.filter(m => m.status === 'critical').slice(0, 4);
   }, [studentMetrics]);
 
-  // Mapa de Calor de Faltas Simuladas (Visão Turma)
+  // Mapa de Calor de Faltas Reais (Visão Turma)
   const heatmapData = useMemo(() => {
     const days = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta'];
     const periods = ['1º Tempo', '2º Tempo', '3º Tempo', '4º Tempo', '5º Tempo'];
     
     const baseGrid: Record<string, Record<string, number>> = {
-      'Segunda': { '1º Tempo': 16, '2º Tempo': 12, '3º Tempo': 4, '4º Tempo': 5, '5º Tempo': 7 },
-      'Terça': { '1º Tempo': 3, '2º Tempo': 2, '3º Tempo': 1, '4º Tempo': 2, '5º Tempo': 3 },
-      'Quarta': { '1º Tempo': 4, '2º Tempo': 3, '3º Tempo': 2, '4º Tempo': 2, '5º Tempo': 2 },
-      'Quinta': { '1º Tempo': 5, '2º Tempo': 4, '3º Tempo': 3, '4º Tempo': 3, '5º Tempo': 4 },
-      'Sexta': { '1º Tempo': 6, '2º Tempo': 5, '3º Tempo': 8, '4º Tempo': 14, '5º Tempo': 21 }
+      'Segunda': { '1º Tempo': 0, '2º Tempo': 0, '3º Tempo': 0, '4º Tempo': 0, '5º Tempo': 0 },
+      'Terça': { '1º Tempo': 0, '2º Tempo': 0, '3º Tempo': 0, '4º Tempo': 0, '5º Tempo': 0 },
+      'Quarta': { '1º Tempo': 0, '2º Tempo': 0, '3º Tempo': 0, '4º Tempo': 0, '5º Tempo': 0 },
+      'Quinta': { '1º Tempo': 0, '2º Tempo': 0, '3º Tempo': 0, '4º Tempo': 0, '5º Tempo': 0 },
+      'Sexta': { '1º Tempo': 0, '2º Tempo': 0, '3º Tempo': 0, '4º Tempo': 0, '5º Tempo': 0 }
     };
 
-    return { days, periods, grid: baseGrid };
-  }, []);
+    const dayMap: Record<number, string> = {
+      1: 'Segunda',
+      2: 'Terça',
+      3: 'Quarta',
+      4: 'Quinta',
+      5: 'Sexta',
+    };
 
-  // Gargalos de Aprendizado (Visão Turma)
+    const records = attendanceDocs.filter(
+      a => a.classId === selectedClassId && a.moduleIndex === selectedModuleIndex
+    );
+
+    records.forEach(rec => {
+      if (!rec.date) return;
+      const d = new Date(rec.date + 'T12:00:00');
+      const dayLabel = dayMap[d.getDay()];
+      if (!dayLabel) return;
+
+      const total = rec.totalStudents ?? classStudents.length;
+      const presentCount = (rec.presentStudentNames || rec.presentStudentIds || []).length;
+      const absentCount = Math.max(0, total - presentCount);
+
+      periods.forEach(p => {
+        baseGrid[dayLabel][p] += absentCount;
+      });
+    });
+
+    return { days, periods, grid: baseGrid };
+  }, [attendanceDocs, selectedClassId, selectedModuleIndex, classStudents.length]);
+
+  // Gargalos de Aprendizado Reais (Visão Turma)
   const curricularCompetencies = useMemo(() => {
     const activeClass = classes.find(c => c.id === selectedClassId);
-    const currentModuleName = activeClass?.modules?.[selectedModuleIndex]?.name || 'Fundamentos da Tecnologia';
-    
-    let list = [
-      { name: 'Interpretação de Desenho e Tolerâncias', average: 78, type: 'Technical' },
-      { name: 'Cálculo de Parâmetros de Processo', average: 46, type: 'Technical' }, 
-      { name: 'Segurança Operacional e Uso de EPIs', average: 92, type: 'Socioemotional' },
-      { name: 'Manutenção Preditiva e Ajustes Finos', average: 61, type: 'Technical' }
-    ];
+    const activeMod = activeClass?.modules?.[selectedModuleIndex];
+    const form = formativaDocs.find(
+      f => f.planId === selectedClassId && f.unitName === activeMod?.name
+    );
 
-    if (currentModuleName.toUpperCase().includes('PROGRAMAÇÃO') || currentModuleName.toUpperCase().includes('TI')) {
-      list = [
-        { name: 'Lógica Algorítmica Estruturada', average: 75, type: 'Technical' },
-        { name: 'Manipulação de Estruturas de Dados Complexas', average: 44, type: 'Technical' }, 
-        { name: 'Versionamento e Trabalho Colaborativo', average: 88, type: 'Socioemotional' },
-        { name: 'Integração de APIs e Depuração de Bugs', average: 63, type: 'Technical' }
-      ];
+    if (form && form.tableRows && form.tableRows.length > 0) {
+      return form.tableRows
+        .map(row => {
+          const evals = Object.values(row.studentEvaluations || {}).filter(
+            v => v === 'D' || v === 'S' || v === 'NS'
+          );
+          let avg = 0;
+          if (evals.length > 0) {
+            const sum = evals.reduce((acc, v) => acc + (v === 'D' ? 100 : v === 'S' ? 75 : 25), 0);
+            avg = Math.round(sum / evals.length);
+          }
+          return {
+            name: row.capability,
+            average: avg,
+            type: 'Technical',
+          };
+        })
+        .sort((a, b) => a.average - b.average);
     }
 
-    return list.sort((a, b) => a.average - b.average);
-  }, [classes, selectedClassId, selectedModuleIndex]);
+    const rawCaps =
+      activeMod?.technicalCapabilities ||
+      activeMod?.capacidadesTecnicas ||
+      [];
 
-  // Progresso do Cronograma
+    return rawCaps.map(cap => ({
+      name: cap,
+      average: 0,
+      type: 'Technical',
+    }));
+  }, [classes, selectedClassId, selectedModuleIndex, formativaDocs]);
+
+  // Progresso Real do Cronograma (baseado em chamadas gravadas vs aulas planejadas)
   const cronometro = useMemo(() => {
-    return { planned: 60, completed: 48, rate: Math.round((48 / 60) * 100) };
-  }, []);
+    const activeClass = classes.find(c => c.id === selectedClassId);
+    const activeMod = activeClass?.modules?.[selectedModuleIndex];
+    const hoursPerDay = activeClass?.hoursPerDay || 4;
+    const planned = Math.max(1, Math.ceil((activeMod?.hours || 60) / hoursPerDay));
+    const completed = attendanceDocs.filter(
+      a => a.classId === selectedClassId && a.moduleIndex === selectedModuleIndex
+    ).length;
+    const rate = Math.min(100, Math.round((completed / planned) * 100));
+    return { planned, completed, rate };
+  }, [classes, selectedClassId, selectedModuleIndex, attendanceDocs]);
 
   // Gatilho de Drill-down
   const handleDrillDown = (classId: string) => {
     setSelectedClassId(classId);
+    setSelectedModuleIndex(0);
     setViewMode('turma');
   };
 
@@ -370,7 +602,7 @@ export function Dashboard() {
             Saúde Pedagógica Escolar (Visão Geral)
           </h1>
           <p className="text-xs text-slate-400 mt-1 font-mono">
-            Cockpit analítico de acompanhamento consolidado para coordenação escolar.
+            Cockpit analítico conectado em tempo real aos lançamentos de avaliações e chamadas no Firestore.
           </p>
         </div>
 
@@ -483,7 +715,6 @@ export function Dashboard() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredClassSummaries.map(cs => {
-              // Definir cores das bordas baseados no status da turma
               let statusBorder = 'border-industrial-700 hover:border-primary/60';
               let statusTag = <span className="text-[9px] font-mono bg-industrial-950 text-slate-400 px-2 py-0.5 border border-industrial-750 uppercase">Estável</span>;
               
@@ -498,7 +729,7 @@ export function Dashboard() {
               return (
                 <div 
                   key={cs.id}
-                  onClick={() => cs.studentCount > 0 && handleDrillDown(cs.id)}
+                  onClick={() => handleDrillDown(cs.id)}
                   className={`bg-industrial-800 border-2 p-5 flex flex-col justify-between cursor-pointer transition-all ${statusBorder}`}
                 >
                   <div className="space-y-1">
@@ -542,21 +773,25 @@ export function Dashboard() {
               <TrendingUp size={16} className="text-indigo-400" />
               Ranking de Desempenho (Proficiência de Turmas)
             </h3>
-            <p className="text-[10px] text-slate-400 font-mono mb-4">Turmas organizadas pela média geral acumulada no período.</p>
+            <p className="text-[10px] text-slate-400 font-mono mb-4">Turmas organizadas pela média geral acumulada nos lançamentos reais.</p>
           </div>
 
           <div className="space-y-3.5 flex-1">
-            {classRanking.map((item, idx) => (
-              <div key={item.id} className="flex justify-between items-center bg-industrial-900/40 p-2.5 border border-industrial-750 text-xs font-mono">
-                <span className="flex items-center gap-2 truncate">
-                  <span className="w-5 h-5 bg-industrial-950 text-[10px] flex items-center justify-center font-bold text-slate-400 border border-industrial-750">
-                    {idx + 1}
+            {classRanking.length === 0 ? (
+              <p className="text-xs text-slate-500 italic py-4">Nenhuma turma com estudantes matriculados.</p>
+            ) : (
+              classRanking.map((item, idx) => (
+                <div key={item.id} className="flex justify-between items-center bg-industrial-900/40 p-2.5 border border-industrial-750 text-xs font-mono">
+                  <span className="flex items-center gap-2 truncate">
+                    <span className="w-5 h-5 bg-industrial-950 text-[10px] flex items-center justify-center font-bold text-slate-400 border border-industrial-750">
+                      {idx + 1}
+                    </span>
+                    <span className="text-white font-bold truncate uppercase">{item.name}</span>
                   </span>
-                  <span className="text-white font-bold truncate uppercase">{item.name}</span>
-                </span>
-                <span className="text-indigo-400 font-bold">{item.averageGrade}%</span>
-              </div>
-            ))}
+                  <span className="text-indigo-400 font-bold">{item.averageGrade}%</span>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
@@ -565,27 +800,31 @@ export function Dashboard() {
           <div>
             <h3 className="text-sm font-bold text-red-400 uppercase tracking-wider mb-1 flex items-center gap-2">
               <ShieldAlert size={16} />
-              Gargalos Institucionais (Matérias Críticas)
+              Gargalos Institucionais (Módulos / UCs)
             </h3>
-            <p className="text-[10px] text-slate-400 font-mono mb-4 font-mono">Disciplinas com maiores índices de retenção e reprovação projetada.</p>
+            <p className="text-[10px] text-slate-400 font-mono mb-4">Unidades curriculares ordenadas pela taxa real de retenção (N.S. / Nota &lt; 50).</p>
           </div>
 
           <div className="space-y-4 flex-1">
-            {globalDisciplinesGargalos.map((disc, idx) => (
-              <div key={idx} className="space-y-1">
-                <div className="flex justify-between text-[11px] font-mono">
-                  <span className="text-slate-300 truncate max-w-sm" title={disc.name}>
-                    {disc.code} - {disc.name}
-                  </span>
-                  <span className="text-red-400 font-bold">
-                    {disc.reprovRate}% Reprovação
-                  </span>
+            {globalDisciplinesGargalos.length === 0 ? (
+              <p className="text-xs text-slate-500 italic py-4">Nenhum módulo cadastrado nas turmas.</p>
+            ) : (
+              globalDisciplinesGargalos.map((disc, idx) => (
+                <div key={idx} className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-mono">
+                    <span className="text-slate-300 truncate max-w-sm" title={disc.name}>
+                      {disc.code} - {disc.name}
+                    </span>
+                    <span className="text-red-400 font-bold">
+                      {disc.reprovRate}% Retenção
+                    </span>
+                  </div>
+                  <div className="w-full bg-industrial-950 h-2.5 overflow-hidden rounded-none border border-industrial-750 flex">
+                    <div className="bg-red-500/80 h-full" style={{ width: `${disc.reprovRate}%` }} />
+                  </div>
                 </div>
-                <div className="w-full bg-industrial-950 h-2.5 overflow-hidden rounded-none border border-industrial-750 flex">
-                  <div className="bg-red-500/80 h-full" style={{ width: `${disc.reprovRate}%` }} />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>
@@ -627,7 +866,7 @@ export function Dashboard() {
               >
                 {classes.find(c => c.id === selectedClassId)?.modules?.map((m, idx) => (
                   <option key={idx} value={idx}>
-                    {m.name.slice(0, 20)}...
+                    {m.name}
                   </option>
                 ))}
               </select>
@@ -665,7 +904,7 @@ export function Dashboard() {
 
         <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none">
           <div className="flex justify-between items-start mb-4">
-            <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Progresso Grade</span>
+            <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Aulas c/ Chamada Gravada</span>
             <Calendar className="text-amber-500" size={20} />
           </div>
           <div className="flex items-baseline gap-2">
@@ -697,7 +936,7 @@ export function Dashboard() {
           <div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-1 flex items-center gap-2">
               <Activity size={16} className="text-primary" />
-              Matriz de Risco Individual (Presença vs. Média de Notas)
+              Matriz de Risco Individual (Presença Real vs. Média de Notas)
             </h3>
             <p className="text-[10px] text-slate-400 font-mono mb-6">Passe o mouse nos pontos para obter os dados de identificação do aluno.</p>
           </div>
@@ -715,10 +954,12 @@ export function Dashboard() {
 
             {studentMetrics.map((st) => {
               const bottomPercent = st.averageGrade;
-              const leftPercent = ((st.attendanceRate - 50) / 50) * 100;
+              const leftPercent = st.attendanceRate;
 
               let dotColor = 'bg-emerald-500 shadow-emerald-500/40 ring-emerald-500/20';
-              if (st.status === 'critical') {
+              if (!st.hasData) {
+                dotColor = 'bg-slate-500 shadow-slate-500/40 ring-slate-500/20';
+              } else if (st.status === 'critical') {
                 dotColor = 'bg-red-500 shadow-red-500/40 ring-red-500/20';
               } else if (st.status === 'warning') {
                 dotColor = 'bg-amber-500 shadow-amber-500/40 ring-amber-500/20';
@@ -736,8 +977,8 @@ export function Dashboard() {
                   <div className="hidden group-hover:block absolute bottom-6 left-1/2 -translate-x-1/2 bg-industrial-950 border-2 border-industrial-700 px-3 py-2 text-[10px] rounded-none text-white whitespace-nowrap z-50 font-mono shadow-2xl">
                     <p className="font-bold text-slate-200">{st.name.toUpperCase()}</p>
                     <p className="text-slate-400 mt-1">Nota: <span className="text-white font-bold">{st.averageGrade}</span> | Presença: <span className="text-white font-bold">{st.attendanceRate}%</span></p>
-                    <p className={`mt-1 font-bold ${st.status === 'critical' ? 'text-red-400' : st.status === 'warning' ? 'text-amber-400' : 'text-emerald-400'}`}>
-                      {st.status === 'critical' ? 'RISCO CRÍTICO' : st.status === 'warning' ? 'ATENÇÃO' : 'APROVADO'}
+                    <p className={`mt-1 font-bold ${!st.hasData ? 'text-slate-400' : st.status === 'critical' ? 'text-red-400' : st.status === 'warning' ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {!st.hasData ? 'SEM LANÇAMENTOS (0%)' : st.status === 'critical' ? 'RISCO CRÍTICO' : st.status === 'warning' ? 'ATENÇÃO' : 'APROVADO'}
                     </p>
                   </div>
                 </div>
@@ -746,8 +987,8 @@ export function Dashboard() {
           </div>
 
           <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono px-4">
-            <span className="flex items-center gap-1"><Clock size={10} /> Frequência Mínima (50%)</span>
-            <span className="text-center font-bold text-slate-400">FREQUÊNCIA (Eixo X)</span>
+            <span className="flex items-center gap-1"><Clock size={10} /> Frequência (0%)</span>
+            <span className="text-center font-bold text-slate-400">FREQUÊNCIA REAL (Eixo X)</span>
             <span className="flex items-center gap-1">Frequência Máxima (100%) <Clock size={10} /></span>
           </div>
         </div>
@@ -759,7 +1000,7 @@ export function Dashboard() {
               <Clock size={16} className="text-amber-500" />
               Mapa de Calor de Absenteísmo
             </h3>
-            <p className="text-[10px] text-slate-400 font-mono mb-4 font-mono">Volume de faltas acumuladas por dia e período da aula.</p>
+            <p className="text-[10px] text-slate-400 font-mono mb-4">Volume real de faltas acumuladas por dia da semana nas chamadas gravadas.</p>
           </div>
 
           <div className="grid grid-cols-6 gap-1.5 text-center my-2">
@@ -771,7 +1012,7 @@ export function Dashboard() {
             ))}
 
             {heatmapData.days.map(day => (
-              <>
+              <div key={day} className="contents">
                 <div className="text-[9px] text-slate-400 font-bold text-left py-2 font-mono truncate">{day}</div>
                 {heatmapData.periods.map(period => {
                   const count = heatmapData.grid[day]?.[period] || 0;
@@ -782,13 +1023,13 @@ export function Dashboard() {
                     colorClass = 'bg-red-900/60 text-red-200 border border-red-800/40';
                   } else if (count > 5) {
                     colorClass = 'bg-amber-500/30 text-amber-300 border border-amber-500/20';
-                  } else if (count > 2) {
-                    colorClass = 'bg-industrial-900 text-slate-400 border border-industrial-750';
+                  } else if (count > 0) {
+                    colorClass = 'bg-industrial-900 text-slate-300 border border-industrial-750';
                   }
 
                   return (
                     <div 
-                      key={period}
+                      key={`${day}-${period}`}
                       className="h-9 flex items-center justify-center rounded-none text-xs transition-colors font-mono"
                       title={`${day} no ${period}: ${count} faltas`}
                     >
@@ -798,12 +1039,12 @@ export function Dashboard() {
                     </div>
                   );
                 })}
-              </>
+              </div>
             ))}
           </div>
 
           <div className="text-[9px] text-slate-500 font-mono leading-relaxed mt-2 pt-2 border-t border-industrial-700/60">
-            * Faltas recorrentes no início da semana e final da sexta demandam intervenção.
+            * Calculado a partir das chamadas gravadas na aba Cronogramas &amp; Chamada Inteligente.
           </div>
         </div>
       </div>
@@ -818,12 +1059,12 @@ export function Dashboard() {
               <ShieldAlert size={16} />
               Ações Preventivas (Estudantes sob Risco Crítico)
             </h3>
-            <p className="text-[10px] text-slate-400 font-mono mb-4">Estudantes que demandam apoio pedagógico imediato.</p>
+            <p className="text-[10px] text-slate-400 font-mono mb-4">Estudantes com avaliações/frequências reais abaixo do limite mínimo.</p>
           </div>
 
           {criticalStudents.length === 0 ? (
             <div className="flex-1 flex items-center justify-center py-8 text-xs text-slate-500 italic">
-              Nenhum aluno em situação de risco crítico para esta turma.
+              Nenhum aluno em situação de risco crítico registrado para este módulo.
             </div>
           ) : (
             <div className="space-y-3 flex-1">
@@ -860,37 +1101,41 @@ export function Dashboard() {
           <div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-1 flex items-center gap-2">
               <BookOpen size={16} className="text-indigo-400" />
-              Gargalos de Aprendizagem (Proficiência por Competência)
+              Proficiência por Competência (MSEP)
             </h3>
-            <p className="text-[10px] text-slate-400 font-mono mb-6">Média de aproveitamento da turma nas capacidades do plano de ensino.</p>
+            <p className="text-[10px] text-slate-400 font-mono mb-6">Média real de aproveitamento da turma nas capacidades do módulo selecionado.</p>
           </div>
 
           <div className="space-y-4 flex-1">
-            {curricularCompetencies.map((comp, idx) => {
-              const isGargalo = comp.average < 50;
-              const barColor = isGargalo ? 'bg-red-500' : comp.average < 75 ? 'bg-amber-500' : 'bg-emerald-500';
-              const textGradeColor = isGargalo ? 'text-red-400 font-bold' : comp.average < 75 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold';
+            {curricularCompetencies.length === 0 ? (
+              <p className="text-xs text-slate-500 italic py-4">Nenhuma capacidade cadastrada neste módulo.</p>
+            ) : (
+              curricularCompetencies.map((comp, idx) => {
+                const isGargalo = comp.average > 0 && comp.average < 50;
+                const barColor = comp.average === 0 ? 'bg-industrial-700' : isGargalo ? 'bg-red-500' : comp.average < 75 ? 'bg-amber-500' : 'bg-emerald-500';
+                const textGradeColor = comp.average === 0 ? 'text-slate-500 font-bold' : isGargalo ? 'text-red-400 font-bold' : comp.average < 75 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold';
 
-              return (
-                <div key={idx} className="space-y-1">
-                  <div className="flex justify-between text-[11px] font-mono">
-                    <span className="text-slate-300 truncate max-w-sm" title={comp.name}>
-                      {comp.name}
-                    </span>
-                    <span className={textGradeColor}>
-                      {comp.average}% {isGargalo ? ' (Gargalo Crítico)' : ''}
-                    </span>
-                  </div>
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex justify-between text-[11px] font-mono">
+                      <span className="text-slate-300 truncate max-w-sm" title={comp.name}>
+                        {comp.name}
+                      </span>
+                      <span className={textGradeColor}>
+                        {comp.average}% {isGargalo ? ' (Gargalo Crítico)' : comp.average === 0 ? ' (Sem lançamentos)' : ''}
+                      </span>
+                    </div>
 
-                  <div className="w-full bg-industrial-950 h-3 overflow-hidden rounded-none border border-industrial-750 flex">
-                    <div 
-                      className={`h-full ${barColor} transition-all duration-500`}
-                      style={{ width: `${comp.average}%` }}
-                    />
+                    <div className="w-full bg-industrial-950 h-3 overflow-hidden rounded-none border border-industrial-750 flex">
+                      <div 
+                        className={`h-full ${barColor} transition-all duration-500`}
+                        style={{ width: `${comp.average}%` }}
+                      />
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       </div>

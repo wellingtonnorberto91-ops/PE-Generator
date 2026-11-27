@@ -11,10 +11,12 @@ import { TeachingPlans } from './pages/TeachingPlans';
 import { EvaluationPanel } from './pages/EvaluationPanel';
 import { AppLayout } from './components/layout/AppLayout';
 import AdminRoute from './components/AdminRoute';
+import { ToastViewport } from './components/ui/Toast';
 
 function App() {
   return (
     <BrowserRouter>
+      <ToastViewport />
       <Routes>
         <Route path="/login" element={<Login />} />
         

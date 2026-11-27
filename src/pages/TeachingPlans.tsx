@@ -1,14 +1,15 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { db } from '../firebase/config';
+import { db, canUserViewPlan } from '../firebase/config';
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
 import { Sparkles, AlertCircle, CheckCircle2, ChevronRight } from 'lucide-react';
+import { useAuthAccess } from '../hooks/useAdmin';
 
 interface Module {
   name: string;
   hours: number;
   objective?: string;
-  teachingPlan?: any;
+  teachingPlan?: unknown;
 }
 
 interface TeachingPlan {
@@ -17,25 +18,43 @@ interface TeachingPlan {
   totalHours: number;
   startDate: string;
   modules: Module[];
+  createdByUid?: string;
+  createdByEmail?: string;
+  editAuthorized?: boolean;
 }
 
 export function TeachingPlans() {
   const navigate = useNavigate();
+  const access = useAuthAccess();
   const [plans, setPlans] = useState<TeachingPlan[]>([]);
+  const [formativaKeys, setFormativaKeys] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchPlans = async () => {
       try {
-        const q = query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'));
-        const querySnapshot = await getDocs(q);
+        const [querySnapshot, formativaSnap] = await Promise.all([
+          getDocs(query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'))),
+          getDocs(collection(db, 'assessments_formativa')),
+        ]);
+
         const data: TeachingPlan[] = [];
-        querySnapshot.forEach((doc) => {
-          data.push({ id: doc.id, ...doc.data() } as TeachingPlan);
+        querySnapshot.forEach((docSnap) => {
+          data.push({ id: docSnap.id, ...docSnap.data() } as TeachingPlan);
         });
+
+        const fKeys = new Set<string>();
+        formativaSnap.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d.planId && d.unitName) {
+            fKeys.add(`${d.planId}::${d.unitName}`);
+          }
+        });
+
         setPlans(data);
+        setFormativaKeys(fKeys);
       } catch (error) {
-        console.error("Erro ao buscar planos de ensino:", error);
+        console.error('Erro ao buscar planos de ensino:', error);
       } finally {
         setLoading(false);
       }
@@ -44,26 +63,30 @@ export function TeachingPlans() {
     fetchPlans();
   }, []);
 
+  const hasModulePlan = (planId: string, mod: Module) => {
+    return Boolean(mod.teachingPlan) || formativaKeys.has(`${planId}::${mod.name}`);
+  };
+
   return (
     <div className="space-y-6">
       <div className="bg-industrial-900/40 p-4 border border-industrial-800 rounded-xl">
         <h1 className="text-2xl font-semibold text-white">Planos de Ensino</h1>
         <p className="text-slate-400 mt-1 text-xs">
-          Gerencie e gere os planos de ensino detalhados de cada módulo curricular de suas turmas ativas.
+          Gerencie, edite e exporte os planos de ensino detalhados de cada módulo curricular de suas turmas ativas (sincronizados com Unidades Curriculares e Cronogramas).
         </p>
       </div>
 
       {loading ? (
         <div className="text-center py-8 text-slate-500">Carregando planos de ensino...</div>
-      ) : plans.length === 0 ? (
+      ) : plans.filter(p => canUserViewPlan(p, access)).length === 0 ? (
         <div className="text-center py-12 text-slate-500 border border-dashed border-industrial-700 rounded-lg">
-          Nenhuma turma cadastrada. Crie uma turma na aba "Turmas" para começar.
+          Nenhuma turma visível para seu perfil. Crie uma turma na aba "Turmas" para começar.
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {plans.map((plan) => {
+          {plans.filter(p => canUserViewPlan(p, access)).map((plan) => {
             const totalModules = plan.modules?.length || 0;
-            const completedPlans = plan.modules?.filter(m => m.teachingPlan).length || 0;
+            const completedPlans = plan.modules?.filter(m => hasModulePlan(plan.id, m)).length || 0;
             const progressPercentage = totalModules > 0 ? Math.round((completedPlans / totalModules) * 100) : 0;
 
             return (
@@ -111,7 +134,7 @@ export function TeachingPlans() {
                       Módulos da Turma
                     </h4>
                     {plan.modules?.map((module, idx) => {
-                      const hasPlan = !!module.teachingPlan;
+                      const hasPlan = hasModulePlan(plan.id, module);
 
                       return (
                         <div
@@ -140,7 +163,7 @@ export function TeachingPlans() {
                           >
                             {hasPlan ? (
                               <>
-                                Visualizar
+                                Visualizar / Editar
                                 <ChevronRight size={12} />
                               </>
                             ) : (

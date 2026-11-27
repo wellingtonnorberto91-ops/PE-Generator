@@ -5,6 +5,7 @@ import { generateCriteriaWithMethodology, generateLearningSituationsAI, generate
 import { calculateEndDate } from '../../features/calendar/engine';
 import { SentryCopilot } from '../layout/SentryCopilot';
 import { Dropzone } from '../ui/Dropzone';
+import { showToast } from '../ui/Toast';
 import { X, Sparkles, Save, Loader2, Plus, Trash2, ClipboardList } from 'lucide-react';
 
 interface Module {
@@ -547,12 +548,68 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
         const existingModules = planData.modules || [];
         const updatedModules = existingModules.map((m: any) => {
           if (m.name === module.name) {
+            const totalH = m.hours || 60;
+            const formH = Math.round(totalH * 0.75);
+            const syncedTeachingPlan = m.teachingPlan || {
+              identificacao: {
+                docente: 'Docente Responsável',
+                curso: courseName,
+                unidadeCurricular: unitName,
+                modulo: unitName,
+                semestre: semester,
+                chTotal: totalH,
+                chFormativa: formH,
+                chSomativa: totalH - formH,
+              },
+              competencias: {
+                capacidadesTecnicas: capabilities,
+                conhecimentos: knowledgeList,
+                capacidadesSociais: m.socioemotionalCapabilities || [],
+              },
+              situacaoAprendizagem: {
+                contexto: learningContext,
+                desafio: 'Resolução prática guiada pelos critérios da unidade curricular.',
+                atividades: capabilities.map(c => `Prática aplicada: ${c}`),
+                recursos: ['Laboratório técnico', 'Instrumentos e bancadas da área'],
+                resultadosEsperados: tableRows.map(r => r.criterion),
+              },
+              planejamentoDidatico: planejamentoDidatico || [],
+              avaliacaoFormativa: {
+                criterios: tableRows.map(r => ({
+                  criterio: r.criterion,
+                  evidencia: `Proficiência observada em: ${r.capability}`,
+                  tipo: 'critico' as const,
+                })),
+                instrumento: 'Lista de verificação formativa por competências',
+                periodicidade: 'Contínua ao longo do módulo',
+              },
+              situacaoProblema: {
+                titulo: `Avaliação Somativa: ${unitName}`,
+                descricao: learningContext,
+                entregaveis: ['Entrega técnica prática', 'Relatório/defesa de conformidade'],
+              },
+              avaliacaoSomativa: {
+                criterios: tableRows.map(r => ({
+                  criterio: r.criterion,
+                  evidencia: `Validação final de: ${r.capability}`,
+                  tipo: 'critico' as const,
+                })),
+                instrumento: 'Rubrica técnica por níveis de desempenho',
+              },
+              niveisDesempenho: rubricLevels.map(l => ({
+                nivel: l.nivel,
+                criteriosAtingidos: l.description,
+                tipo: l.type,
+                notaFinal: Number((l.grade > 10 ? l.grade / 10 : l.grade).toFixed(1)),
+              })),
+            };
             return {
               ...m,
               technicalCapabilities: capabilities,
               capacidadesTecnicas: capabilities,
               knowledge: knowledgeList,
-              conhecimentos: knowledgeList
+              conhecimentos: knowledgeList,
+              teachingPlan: syncedTeachingPlan,
             };
           }
           return m;
@@ -585,19 +642,20 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
               classDays: selectedDays,
               modules: updatedModules
             });
-            alert('Plano de Ensino salvo e cronograma da turma gerado com sucesso!');
+            showToast('Plano de Ensino salvo e sincronizado com o cronograma!', 'success');
           } catch (calcError: any) {
-            alert('Plano salvo, MAS falha ao gerar cronograma: ' + calcError.message);
+            showToast('Plano salvo, mas falha ao gerar cronograma: ' + calcError.message, 'error');
           }
         } else {
-          alert('Atenção: Você não preencheu a Data de Início ou os Dias de Aula. O cronograma de datas não foi gerado, mas as avaliações foram salvas.');
+          await updateDoc(planRef, { modules: updatedModules });
+          showToast('Plano salvo! Defina Data de Início e Dias de Aula para o cronograma.', 'info');
         }
       }
 
       onClose();
     } catch (e) {
       console.error(e);
-      alert('Falha ao salvar o plano e atualizar o cronograma.');
+      showToast('Falha ao salvar o plano e atualizar o cronograma.', 'error');
     } finally {
       setSaving(false);
     }

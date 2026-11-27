@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { db } from '../firebase/config';
+import { db, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
 import { doc, getDoc, updateDoc, collection, getDocs } from 'firebase/firestore';
+import { useAuthAccess } from '../hooks/useAdmin';
+import { showToast } from '../components/ui/Toast';
 import { calculateEndDate, calculateDetailedSchedule, type DetailedScheduleResult } from '../features/calendar/engine';
 import { organizeKnowledgePrecedence } from '../features/ai-core/gemini';
 import { 
@@ -58,6 +60,8 @@ interface TeachingPlan {
 export function ClassEditor() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const access = useAuthAccess();
+  const [planEditAuthorized, setPlanEditAuthorized] = useState(false);
   
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -232,7 +236,8 @@ export function ClassEditor() {
         const docRef = doc(db, 'teaching_plans', id);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
-          const data = docSnap.data() as TeachingPlan;
+          const data = docSnap.data() as TeachingPlan & { editAuthorized?: boolean };
+          setPlanEditAuthorized(Boolean(data.editAuthorized));
           setName(data.name || '');
           setStartDate(data.startDate || '');
           setHoursPerDay(data.hoursPerDay || 4);
@@ -366,8 +371,12 @@ export function ClassEditor() {
   // Save teaching plan to database
   const handleSave = async () => {
     if (!id) return;
+    if (!canUserEditPlan({ editAuthorized: planEditAuthorized }, access)) {
+      showToast(`Edição bloqueada: solicite autorização ao Administrador (${SUPER_ADMIN_EMAIL}).`, 'error');
+      return;
+    }
     if (!name.trim()) {
-      alert("Por favor, preencha o nome da turma.");
+      showToast('Por favor, preencha o nome da turma.', 'error');
       return;
     }
     if (!startDate) {
@@ -416,11 +425,11 @@ export function ClassEditor() {
       };
 
       await updateDoc(doc(db, 'teaching_plans', id), updatedPlan);
-      alert("Alterações salvas com sucesso!");
+      showToast('Alterações salvas com sucesso!', 'success');
       navigate('/classes');
     } catch (err) {
-      console.error("Erro ao salvar", err);
-      alert("Erro ao salvar alterações no banco de dados.");
+      console.error('Erro ao salvar', err);
+      showToast('Erro ao salvar alterações no banco de dados.', 'error');
     } finally {
       setSaving(false);
     }

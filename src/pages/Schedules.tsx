@@ -1,8 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
-import { db } from '../firebase/config';
-import { collection, getDocs, query, orderBy, where, doc, updateDoc } from 'firebase/firestore';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { db, canUserViewPlan, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { collection, getDocs, query, orderBy, where, doc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
+import { useAuthAccess } from '../hooks/useAdmin';
 import { calculateDetailedSchedule } from '../features/calendar/engine';
-import { Calendar, Clock, FileDown, QrCode, Play, Square, CheckCircle, RefreshCw, Users, ShieldAlert, AlertTriangle, X } from 'lucide-react';
+import { exportScheduleGanttToExcel } from '../features/export/excelExport';
+import { showToast } from '../components/ui/Toast';
+import { Calendar, Clock, FileDown, FileSpreadsheet, QrCode, Play, Square, CheckCircle, RefreshCw, Users, ShieldAlert, AlertTriangle, X, Save } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -11,6 +14,9 @@ interface Module {
   hours: number;
   knowledge?: string[];
   conhecimentos?: string[];
+  technicalCapabilities?: string[];
+  capacidadesTecnicas?: string[];
+  teachingPlan?: any;
 }
 
 interface MSEP {
@@ -34,6 +40,9 @@ interface TeachingPlan {
   modules: Module[];
   semester?: string;
   msep?: MSEP;
+  createdByUid?: string;
+  createdByEmail?: string;
+  editAuthorized?: boolean;
   scheduleOverrides?: Record<string, { type?: 'class' | 'holiday' | 'off-day' | 'weekend'; note?: string }>;
 }
 
@@ -55,7 +64,12 @@ interface Student {
 }
 
 export function Schedules() {
-  const [plans, setPlans] = useState<TeachingPlan[]>([]);
+  const access = useAuthAccess();
+  const [rawPlans, setPlans] = useState<TeachingPlan[]>([]);
+  const plans = useMemo(
+    () => rawPlans.filter(p => canUserViewPlan(p, access)),
+    [rawPlans, access]
+  );
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [calendarNotes, setCalendarNotes] = useState<CalendarNote[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
@@ -96,6 +110,23 @@ export function Schedules() {
             return dateB - dateA;
           });
           setActiveAssessment(docs[0]);
+        } else if (activeModule.teachingPlan) {
+          const tp = activeModule.teachingPlan;
+          const caps = tp.competencias?.capacidadesTecnicas || activeModule.technicalCapabilities || activeModule.capacidadesTecnicas || [];
+          const criterios = tp.avaliacaoFormativa?.criterios || [];
+          setActiveAssessment({
+            planId: selectedPlanId,
+            unitName: activeModule.name,
+            learningContext: tp.situacaoAprendizagem?.contexto || '',
+            capabilities: caps,
+            knowledgeList: tp.competencias?.conhecimentos || activeModule.knowledge || activeModule.conhecimentos || [],
+            planejamentoDidatico: tp.planejamentoDidatico || [],
+            tableRows: caps.map((cap: string, idx: number) => ({
+              capability: cap,
+              criterion: criterios[idx]?.criterio || `Demonstra domínio em: ${cap}`,
+              studentEvaluations: {},
+            })),
+          });
         } else {
           setActiveAssessment(null);
         }
@@ -115,6 +146,8 @@ export function Schedules() {
   const [countdown, setCountdown] = useState(10);
   const [qrToken, setQrToken] = useState('token-init-887');
   const [presentList, setPresentList] = useState<string[]>([]);
+  const [selectedAttendanceDate, setSelectedAttendanceDate] = useState<string>('');
+  const [savingAttendance, setSavingAttendance] = useState<boolean>(false);
 
   // Override States (Gantt Interatividade)
   const [activeOverrideDate, setActiveOverrideDate] = useState<string | null>(null);
@@ -136,6 +169,10 @@ export function Schedules() {
 
   const handleSaveOverride = async () => {
     if (!selectedPlan || !activeOverrideDate) return;
+    if (!canUserEditPlan(selectedPlan, access)) {
+      showToast(`Edição bloqueada: solicite autorização ao Administrador (${SUPER_ADMIN_EMAIL}).`, 'error');
+      return;
+    }
     setSavingOverride(true);
     try {
       const updatedOverrides = {
@@ -338,6 +375,69 @@ export function Schedules() {
   const scheduledModule = schedule?.modules[selectedModuleIndex];
   const activeModuleDates = scheduledModule ? scheduledModule.classDates : [];
   const totalClasses = activeModuleDates.length;
+
+  useEffect(() => {
+    if (activeModuleDates.length > 0 && (!selectedAttendanceDate || !activeModuleDates.includes(selectedAttendanceDate))) {
+      setSelectedAttendanceDate(activeModuleDates[0]);
+    }
+  }, [activeModuleDates, selectedAttendanceDate]);
+
+  useEffect(() => {
+    if (!selectedPlanId || !selectedAttendanceDate) return;
+    const loadAttendance = async () => {
+      try {
+        const recordId = `${selectedPlanId}_mod_${selectedModuleIndex}_${selectedAttendanceDate}`;
+        const snap = await getDoc(doc(db, 'attendance_records', recordId));
+        if (snap.exists()) {
+          const d = snap.data();
+          setPresentList(d.presentStudentNames || []);
+        } else {
+          setPresentList([]);
+        }
+      } catch (e) {
+        console.error('Erro ao buscar registro de chamada:', e);
+      }
+    };
+    loadAttendance();
+  }, [selectedPlanId, selectedModuleIndex, selectedAttendanceDate]);
+
+  const handleToggleStudentPresence = (studentName: string) => {
+    setPresentList(prev =>
+      prev.includes(studentName) ? prev.filter(n => n !== studentName) : [...prev, studentName]
+    );
+  };
+
+  const handleSaveAttendance = async () => {
+    if (!selectedPlanId || !selectedAttendanceDate) {
+      showToast('Selecione uma data de aula válida para salvar a chamada.', 'error');
+      return;
+    }
+    setSavingAttendance(true);
+    try {
+      const recordId = `${selectedPlanId}_mod_${selectedModuleIndex}_${selectedAttendanceDate}`;
+      const presentStudentIds = students
+        .filter(s => presentList.includes(s.name))
+        .map(s => s.id);
+
+      await setDoc(doc(db, 'attendance_records', recordId), {
+        classId: selectedPlanId,
+        moduleIndex: selectedModuleIndex,
+        moduleName: activeModule?.name || '',
+        date: selectedAttendanceDate,
+        presentStudentIds,
+        presentStudentNames: presentList,
+        totalStudents: students.length,
+        updatedAt: new Date(),
+      });
+      setChamadaAtiva(false);
+      showToast(`Frequência do dia ${format(parseISO(selectedAttendanceDate), 'dd/MM/yyyy')} gravada no Firestore!`, 'success');
+    } catch (e) {
+      console.error(e);
+      showToast('Erro ao gravar frequência no Firestore.', 'error');
+    } finally {
+      setSavingAttendance(false);
+    }
+  };
 
   // Distribute topics / Assuntos (load from activeAssessment custom knowledgeList if available)
   const knowledgeList = activeAssessment?.knowledgeList || activeModule?.knowledge || activeModule?.conhecimentos || [];
@@ -657,7 +757,29 @@ export function Schedules() {
                     </div>
                   )}
                 </div>
-                <div className="flex items-center justify-end">
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await exportScheduleGanttToExcel({
+                          className: selectedPlan.name,
+                          moduleName: activeModule?.name || 'Unidade_Curricular',
+                          dates: activeModuleDates,
+                          hoursPerDay: selectedPlan.aulasPerDay || selectedPlan.hoursPerDay,
+                          rows: gridRows,
+                        });
+                        showToast('Cronograma Gantt exportado para Excel (.xlsx)!', 'success');
+                      } catch (e) {
+                        console.error(e);
+                        showToast('Erro ao exportar planilha do cronograma.', 'error');
+                      }
+                    }}
+                    className="px-4 py-2.5 bg-industrial-900 border border-emerald-500/30 hover:bg-emerald-500/10 text-emerald-400 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer"
+                  >
+                    <FileSpreadsheet size={14} />
+                    Exportar Excel (.xlsx)
+                  </button>
                   <button 
                     onClick={() => window.print()}
                     className="px-5 py-2.5 bg-primary hover:bg-blue-600 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer"
@@ -1193,63 +1315,120 @@ export function Schedules() {
               </div>
             </div>
 
-            {/* Direita: Alunos Presentes Logs */}
+            {/* Direita: Alunos Presentes Logs & Marcação Manual Persistente */}
             <div className="lg:col-span-6 bg-industrial-800 rounded-xl border border-industrial-700 p-6 flex flex-col min-h-[480px]">
-              <div className="flex justify-between items-center border-b border-industrial-750 pb-3 mb-4">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <Users size={14} />
-                  Diário de Presenças em Tempo Real
-                </h3>
-                <span className="text-[10px] bg-primary/10 border border-primary/20 text-primary font-mono font-bold px-2 py-0.5 rounded-full">
-                  {presentList.length} / {students.length} Presentes
-                </span>
+              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 border-b border-industrial-750 pb-3 mb-4">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                    <Users size={14} className="text-primary" />
+                    Diário de Presenças (QR Code + Manual)
+                  </h3>
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    Clique em um aluno para alternar Presença/Falta ou use o QR Code ao lado.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedAttendanceDate}
+                    onChange={e => setSelectedAttendanceDate(e.target.value)}
+                    className="bg-industrial-900 border border-industrial-700 text-white text-xs rounded-lg px-2.5 py-1.5 font-mono outline-none focus:border-primary cursor-pointer"
+                  >
+                    {activeModuleDates.length > 0 ? (
+                      activeModuleDates.map((d, idx) => (
+                        <option key={d} value={d}>
+                          Aula {idx + 1} - {format(parseISO(d), 'dd/MM/yyyy')}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={new Date().toISOString().slice(0, 10)}>
+                        Hoje ({format(new Date(), 'dd/MM/yyyy')})
+                      </option>
+                    )}
+                  </select>
+                  <span className="text-[10px] bg-primary/10 border border-primary/20 text-primary font-mono font-bold px-2.5 py-1 rounded-full shrink-0">
+                    {presentList.length} / {students.length} Presentes
+                  </span>
+                </div>
               </div>
 
-              {/* Real-time feed of checking students */}
-              <div className="flex-1 overflow-y-auto pr-1 space-y-2 custom-scrollbar">
-                {presentList.length === 0 ? (
+              {students.length > 0 && (
+                <div className="flex justify-end gap-2 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => setPresentList(students.map(s => s.name))}
+                    className="px-2.5 py-1 bg-industrial-900 hover:bg-industrial-750 border border-industrial-700 text-slate-300 rounded text-[10px] font-bold cursor-pointer"
+                  >
+                    Marcar Todos Presentes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPresentList([])}
+                    className="px-2.5 py-1 bg-industrial-900 hover:bg-industrial-750 border border-industrial-700 text-slate-400 rounded text-[10px] font-bold cursor-pointer"
+                  >
+                    Limpar Seleção
+                  </button>
+                </div>
+              )}
+
+              {/* Lista completa de alunos com status clicável */}
+              <div className="flex-1 overflow-y-auto pr-1 space-y-2 custom-scrollbar max-h-[340px]">
+                {students.length === 0 ? (
                   <div className="flex flex-col items-center justify-center text-center h-64 text-slate-500 border border-dashed border-industrial-700 rounded-lg p-6">
                     <Users size={32} className="text-industrial-600 mb-3" />
-                    <p className="text-xs">
-                      {chamadaAtiva 
-                        ? 'Aguardando digitalizações dos alunos...' 
-                        : 'Chamada fechada. Inicie o QR Code ao lado para computar presença.'}
-                    </p>
+                    <p className="text-xs">Nenhum aluno matriculado nesta turma. Cadastre alunos na aba "Turmas → Alunos & Dossiê".</p>
                   </div>
                 ) : (
-                  presentList.map((stuName, idx) => (
-                    <div 
-                      key={idx} 
-                      className="flex items-center justify-between p-2.5 bg-industrial-900 border border-industrial-750 rounded-lg animate-in slide-in-from-bottom-2 duration-300"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-bold text-xs uppercase font-mono">
-                          {stuName.charAt(0)}
+                  students.map((stu) => {
+                    const isPresent = presentList.includes(stu.name);
+                    return (
+                      <div
+                        key={stu.id}
+                        onClick={() => handleToggleStudentPresence(stu.name)}
+                        className={`flex items-center justify-between p-2.5 rounded-lg border transition-all cursor-pointer ${
+                          isPresent
+                            ? 'bg-emerald-950/20 border-emerald-500/30 hover:border-emerald-500/50'
+                            : 'bg-industrial-900 border-industrial-750 hover:border-industrial-600'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className={`w-8 h-8 rounded-full border flex items-center justify-center font-bold text-xs uppercase font-mono ${
+                            isPresent
+                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                              : 'bg-industrial-800 border-industrial-700 text-slate-400'
+                          }`}>
+                            {stu.name.charAt(0)}
+                          </div>
+                          <div>
+                            <div className="text-slate-200 text-xs font-bold">{stu.name}</div>
+                            <div className="text-[9px] text-slate-500 font-mono">RA: {stu.ra}</div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="text-slate-200 text-xs font-bold">{stuName}</div>
-                          <div className="text-[8px] text-slate-500 font-mono">Check-in via GPS & QR Code</div>
-                        </div>
+                        {isPresent ? (
+                          <div className="flex items-center gap-1 text-[10px] text-emerald-400 font-bold bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded">
+                            <CheckCircle size={11} /> Presente
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1 text-[10px] text-red-400 font-bold bg-red-500/10 border border-red-500/20 px-2.5 py-1 rounded">
+                            Falta
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-1 text-[9px] text-emerald-400 font-bold bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
-                        <CheckCircle size={10} /> Presença
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
 
               {/* Bottom bulk save manual options */}
-              {presentList.length > 0 && !chamadaAtiva && (
+              {students.length > 0 && (
                 <div className="mt-4 pt-3 border-t border-industrial-750 flex justify-end">
-                  <button 
-                    onClick={() => {
-                      alert("Diário de presença salvo no Firestore com sucesso!");
-                      setPresentList([]);
-                    }}
-                    className="px-4 py-2 bg-accent hover:bg-emerald-600 text-white text-[11px] font-bold rounded-lg transition-colors cursor-pointer"
+                  <button
+                    type="button"
+                    disabled={savingAttendance}
+                    onClick={handleSaveAttendance}
+                    className="px-5 py-2.5 bg-accent hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center gap-2 shadow-md"
                   >
-                    Gravar Frequência na Caderneta
+                    <Save size={14} />
+                    {savingAttendance ? 'Gravando...' : 'Gravar Frequência na Caderneta'}
                   </button>
                 </div>
               )}

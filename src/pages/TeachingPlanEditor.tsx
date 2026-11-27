@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { db } from '../firebase/config';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { db, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { doc, getDoc, updateDoc, collection, query, where, getDocs, addDoc } from 'firebase/firestore';
+import { useAuthAccess } from '../hooks/useAdmin';
 import {
   generateTeachingPlanAI,
   type ModuleTeachingPlan,
@@ -9,9 +10,12 @@ import {
   type AvaliacaoCriterio,
   type DidacticStrategy,
 } from '../features/ai-core/gemini';
+import { exportTeachingPlanToExcel } from '../features/export/excelExport';
+import { showToast } from '../components/ui/Toast';
 import {
   ArrowLeft, Sparkles, Save, Printer, AlertTriangle,
   BookOpen, FlaskConical, ClipboardList, BarChart3, ChevronDown, ChevronUp, CheckCircle2,
+  Edit3, FileSpreadsheet, Plus, Trash2,
 } from 'lucide-react';
 
 interface Module {
@@ -19,8 +23,11 @@ interface Module {
   hours: number;
   objective?: string;
   technicalCapabilities?: string[];
+  capacidadesTecnicas?: string[];
   socioemotionalCapabilities?: string[];
+  capacidadesSocioemocionais?: string[];
   knowledge?: string[];
+  conhecimentos?: string[];
   recommendations?: string;
   aiSuggestions?: string;
   teachingPlan?: ModuleTeachingPlan;
@@ -31,6 +38,9 @@ interface TeachingPlan {
   name: string;
   totalHours: number;
   modules: Module[];
+  createdByUid?: string;
+  createdByEmail?: string;
+  editAuthorized?: boolean;
   msep?: {
     objetivoGeral?: string;
     capacidadesBasicas?: string[];
@@ -66,7 +76,65 @@ function TagList({ items }: { items: string[] }) {
   );
 }
 
-function CriterioRow({ c, index }: { c: AvaliacaoCriterio; index: number }) {
+function CriterioRow({
+  c,
+  index,
+  isEditing,
+  onChange,
+  onDelete,
+}: {
+  c: AvaliacaoCriterio;
+  index: number;
+  isEditing?: boolean;
+  onChange?: (updated: AvaliacaoCriterio) => void;
+  onDelete?: () => void;
+}) {
+  if (isEditing && onChange) {
+    return (
+      <div className="flex flex-col sm:flex-row gap-3 p-3 bg-industrial-900 rounded-xl border border-primary/40">
+        <span className="mt-1 flex-shrink-0 w-6 h-6 rounded-full text-[10px] font-bold flex items-center justify-center border bg-industrial-800 border-industrial-700 text-white">
+          {index + 1}
+        </span>
+        <div className="flex-1 space-y-2">
+          <input
+            type="text"
+            value={c.criterio}
+            onChange={e => onChange({ ...c, criterio: e.target.value })}
+            placeholder="Descrição do critério..."
+            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+          />
+          <input
+            type="text"
+            value={c.evidencia}
+            onChange={e => onChange({ ...c, evidencia: e.target.value })}
+            placeholder="Evidência esperada..."
+            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary rounded-lg px-2.5 py-1 text-[11px] text-slate-300 outline-none"
+          />
+        </div>
+        <div className="flex items-start gap-2">
+          <select
+            value={c.tipo}
+            onChange={e => onChange({ ...c, tipo: e.target.value as 'critico' | 'desejavel' })}
+            className="bg-industrial-800 border border-industrial-700 text-xs text-white rounded-lg px-2 py-1.5 outline-none cursor-pointer"
+          >
+            <option value="critico">Crítico</option>
+            <option value="desejavel">Desejável</option>
+          </select>
+          {onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-lg cursor-pointer"
+              title="Remover critério"
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex gap-3 p-3 bg-industrial-900 rounded-xl border border-industrial-700/60">
       <span className={`mt-0.5 flex-shrink-0 w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center border ${c.tipo === 'critico' ? 'bg-red-500/15 border-red-500/40 text-red-400' : 'bg-amber-500/15 border-amber-500/40 text-amber-400'}`}>
@@ -88,12 +156,14 @@ function CriterioRow({ c, index }: { c: AvaliacaoCriterio; index: number }) {
 export function TeachingPlanEditor() {
   const { classId, moduleIndex } = useParams<{ classId: string; moduleIndex: string }>();
   const navigate = useNavigate();
+  const access = useAuthAccess();
 
   const [classPlan, setClassPlan] = useState<TeachingPlan | null>(null);
   const [mod, setMod] = useState<Module | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
   const [plan, setPlan] = useState<ModuleTeachingPlan | null>(null);
   const [error, setError] = useState('');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
@@ -123,7 +193,97 @@ export function TeachingPlanEditor() {
           const fDefault = Math.round(total * 0.75);
           setChFormativa(fDefault);
           setChSomativa(total - fDefault);
-          if (m.teachingPlan) setPlan(m.teachingPlan);
+
+          if (m.teachingPlan) {
+            setPlan(m.teachingPlan);
+            if (m.teachingPlan.identificacao?.docente) {
+              setDocente(m.teachingPlan.identificacao.docente);
+            }
+            if (m.teachingPlan.identificacao?.semestre) {
+              setSemestre(m.teachingPlan.identificacao.semestre);
+            }
+          } else {
+            // Fallback: verificar se já existe em assessments_formativa (criado via Unidades Curriculares)
+            const fQuery = query(
+              collection(db, 'assessments_formativa'),
+              where('planId', '==', classId),
+              where('unitName', '==', m.name)
+            );
+            const fSnap = await getDocs(fQuery);
+            if (!fSnap.empty) {
+              const fData = fSnap.docs[0].data();
+              const caps: string[] = fData.capabilities || m.technicalCapabilities || m.capacidadesTecnicas || data.msep?.capacidadesTecnicas || [];
+              const knows: string[] = fData.knowledgeList || m.knowledge || m.conhecimentos || data.msep?.conhecimentos || [];
+              const rows: Array<{ capability: string; criterion: string }> = fData.tableRows || [];
+              const hydrated: ModuleTeachingPlan = {
+                identificacao: {
+                  docente: 'Docente Responsável',
+                  curso: data.name,
+                  unidadeCurricular: m.name,
+                  modulo: m.name,
+                  semestre: fData.semester || '1º Semestre',
+                  chTotal: total,
+                  chFormativa: fDefault,
+                  chSomativa: total - fDefault,
+                },
+                competencias: {
+                  capacidadesTecnicas: caps,
+                  conhecimentos: knows,
+                  capacidadesSociais: m.socioemotionalCapabilities || m.capacidadesSocioemocionais || data.msep?.capacidadesSocioemocionais || [],
+                },
+                situacaoAprendizagem: {
+                  contexto: fData.learningContext || 'Situação de aprendizagem contextualizada.',
+                  desafio: 'Resolução prática guiada pelos critérios da unidade curricular.',
+                  atividades: caps.map(c => `Prática aplicada: ${c}`),
+                  recursos: ['Laboratório técnico', 'Equipamentos e softwares aplicados'],
+                  resultadosEsperados: rows.map(r => r.criterion),
+                },
+                planejamentoDidatico: fData.planejamentoDidatico && fData.planejamentoDidatico.length > 0
+                  ? fData.planejamentoDidatico
+                  : [
+                      {
+                        estrategia: 'Prática Orientada em Laboratório',
+                        conteudo: knows.join(', ') || m.name,
+                        recursos: 'Laboratório e roteiro técnico',
+                        cargaHoraria: fDefault,
+                        intervencao: 'Mediação contínua do docente durante a prática',
+                        capacidades: caps,
+                      },
+                    ],
+                avaliacaoFormativa: {
+                  criterios: rows.map(r => ({
+                    criterio: r.criterion,
+                    evidencia: `Proficiência observada em: ${r.capability}`,
+                    tipo: 'critico' as const,
+                  })),
+                  instrumento: 'Lista de verificação por competências',
+                  periodicidade: 'Contínua ao longo do módulo',
+                },
+                situacaoProblema: {
+                  titulo: `Avaliação Somativa: ${m.name}`,
+                  descricao: fData.learningContext || 'Desenvolvimento prático individual de encerramento do módulo.',
+                  entregaveis: ['Entrega técnica funcional', 'Documentação e defesa técnica'],
+                },
+                avaliacaoSomativa: {
+                  criterios: rows.map(r => ({
+                    criterio: r.criterion,
+                    evidencia: `Validação final de: ${r.capability}`,
+                    tipo: 'critico' as const,
+                  })),
+                  instrumento: 'Rubrica técnica por níveis de desempenho',
+                },
+                niveisDesempenho: (fData.rubricLevels || []).map((l: { nivel: number; description: string; type: string; grade: number }) => ({
+                  nivel: l.nivel,
+                  criteriosAtingidos: l.description,
+                  tipo: l.type,
+                  notaFinal: Number((l.grade > 10 ? l.grade / 10 : l.grade).toFixed(1)),
+                })),
+              };
+              setPlan(hydrated);
+              setDocente(hydrated.identificacao.docente);
+              setSemestre(hydrated.identificacao.semestre);
+            }
+          }
         }
       } catch (e) {
         setError('Erro ao carregar dados da turma.');
@@ -140,9 +300,12 @@ export function TeachingPlanEditor() {
 
   const handleGenerate = async () => {
     if (!mod || !classPlan) return;
-    if (!docente.trim()) { alert('Informe o nome do docente antes de gerar.'); return; }
+    if (!docente.trim()) {
+      showToast('Informe o nome do docente antes de gerar.', 'error');
+      return;
+    }
     if (chFormativa + chSomativa !== mod.hours) {
-      alert(`A soma da CH Formativa (${chFormativa}h) + CH Somativa (${chSomativa}h) deve ser igual à carga horária do módulo (${mod.hours}h).`);
+      showToast(`A soma da CH Formativa (${chFormativa}h) + CH Somativa (${chSomativa}h) deve ser igual a ${mod.hours}h.`, 'error');
       return;
     }
     setGenerating(true);
@@ -157,14 +320,16 @@ export function TeachingPlanEditor() {
         chTotal: mod.hours,
         chFormativa,
         chSomativa,
-        capacidadesTecnicas: mod.technicalCapabilities ?? classPlan.msep?.capacidadesTecnicas ?? [],
-        conhecimentos: mod.knowledge ?? classPlan.msep?.conhecimentos ?? [],
-        capacidadesSociais: mod.socioemotionalCapabilities ?? classPlan.msep?.capacidadesSocioemocionais ?? [],
+        capacidadesTecnicas: mod.technicalCapabilities ?? mod.capacidadesTecnicas ?? classPlan.msep?.capacidadesTecnicas ?? [],
+        conhecimentos: mod.knowledge ?? mod.conhecimentos ?? classPlan.msep?.conhecimentos ?? [],
+        capacidadesSociais: mod.socioemotionalCapabilities ?? mod.capacidadesSocioemocionais ?? classPlan.msep?.capacidadesSocioemocionais ?? [],
       };
       const result = await generateTeachingPlanAI(input);
       setPlan(result);
+      showToast('Plano de Ensino estruturado com sucesso pela Sentry AI!', 'success');
     } catch (e) {
       setError('Falha ao gerar o plano. Verifique a chave de API e tente novamente.');
+      showToast('Falha ao gerar o plano com a IA.', 'error');
       console.error(e);
     } finally {
       setGenerating(false);
@@ -172,18 +337,118 @@ export function TeachingPlanEditor() {
   };
 
   const handleSave = async () => {
-    if (!classPlan || !plan) return;
+    if (!classPlan || !plan || !mod || !classId) return;
+    // Se já havia plano salvo anteriormente, editar requer autorização do Admin
+    if (mod.teachingPlan && !canUserEditPlan(classPlan, access)) {
+      showToast(`Edição bloqueada: solicite autorização ao Administrador (${SUPER_ADMIN_EMAIL}).`, 'error');
+      return;
+    }
     setSaving(true);
     try {
+      // 1. Atualizar teaching_plans.modules[modIdx].teachingPlan
       const updatedModules = [...classPlan.modules];
       updatedModules[modIdx] = { ...updatedModules[modIdx], teachingPlan: plan };
-      await updateDoc(doc(db, 'teaching_plans', classId!), { modules: updatedModules });
-      alert('Plano salvo com sucesso!');
+      await updateDoc(doc(db, 'teaching_plans', classId), { modules: updatedModules });
+
+      // 2. Sincronizar com assessments_formativa (preservando studentEvaluations existentes!)
+      const fQuery = query(
+        collection(db, 'assessments_formativa'),
+        where('planId', '==', classId),
+        where('unitName', '==', mod.name)
+      );
+      const fSnap = await getDocs(fQuery);
+
+      const caps = plan.competencias.capacidadesTecnicas.length > 0
+        ? plan.competencias.capacidadesTecnicas
+        : mod.technicalCapabilities ?? mod.capacidadesTecnicas ?? ['Aplicar fundamentos técnicos da unidade'];
+
+      const criteriaList = plan.avaliacaoFormativa.criterios;
+
+      if (!fSnap.empty) {
+        const existingDoc = fSnap.docs[0];
+        const existingData = existingDoc.data();
+        const existingRows: Array<{ capability: string; criterion: string; studentEvaluations?: Record<string, string> }> =
+          existingData.tableRows || [];
+
+        const evalMapByCap: Record<string, Record<string, string>> = {};
+        existingRows.forEach((r, idx) => {
+          if (r.studentEvaluations) {
+            evalMapByCap[r.capability] = r.studentEvaluations;
+            evalMapByCap[`__idx_${idx}`] = r.studentEvaluations;
+          }
+        });
+
+        const syncedRows = caps.map((cap, idx) => ({
+          capability: cap,
+          criterion: criteriaList[idx]?.criterio || existingRows[idx]?.criterion || `Demonstra domínio em: ${cap}`,
+          studentEvaluations: evalMapByCap[cap] || evalMapByCap[`__idx_${idx}`] || {},
+        }));
+
+        await updateDoc(doc(db, 'assessments_formativa', existingDoc.id), {
+          courseName: classPlan.name,
+          unitName: mod.name,
+          semester: plan.identificacao.semestre,
+          learningContext: `${plan.situacaoAprendizagem.contexto}\nDesafio: ${plan.situacaoAprendizagem.desafio}`,
+          capabilities: caps,
+          knowledgeList: plan.competencias.conhecimentos,
+          tableRows: syncedRows,
+          planejamentoDidatico: plan.planejamentoDidatico,
+          updatedAt: new Date(),
+        });
+      } else {
+        // Buscar alunos da turma para inicializar o mapa de avaliações vazio
+        const stSnap = await getDocs(query(collection(db, 'students'), where('classId', '==', classId)));
+        const emptyEvals: Record<string, string> = {};
+        stSnap.forEach(s => {
+          emptyEvals[s.id] = '';
+        });
+
+        const syncedRows = caps.map((cap, idx) => ({
+          capability: cap,
+          criterion: criteriaList[idx]?.criterio || `Demonstra domínio em: ${cap}`,
+          studentEvaluations: { ...emptyEvals },
+        }));
+
+        await addDoc(collection(db, 'assessments_formativa'), {
+          planId: classId,
+          schoolName: 'SENAI - Unidade de Educação Profissional',
+          courseName: classPlan.name,
+          unitName: mod.name,
+          semester: plan.identificacao.semestre,
+          learningContext: `${plan.situacaoAprendizagem.contexto}\nDesafio: ${plan.situacaoAprendizagem.desafio}`,
+          capabilities: caps,
+          knowledgeList: plan.competencias.conhecimentos,
+          tableRows: syncedRows,
+          planejamentoDidatico: plan.planejamentoDidatico,
+          rubricLevels: plan.niveisDesempenho.map(n => ({
+            nivel: n.nivel,
+            description: n.criteriosAtingidos,
+            type: n.tipo,
+            grade: Math.round(n.notaFinal * 10),
+          })),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      }
+
+      setIsEditing(false);
+      showToast('Plano salvo e sincronizado com Unidades Curriculares e Cronogramas!', 'success');
     } catch (e) {
-      alert('Erro ao salvar o plano no servidor.');
+      showToast('Erro ao salvar o plano no servidor.', 'error');
       console.error(e);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportExcel = async () => {
+    if (!plan) return;
+    try {
+      await exportTeachingPlanToExcel(plan);
+      showToast('Arquivo Excel (.xlsx) exportado com sucesso!', 'success');
+    } catch (e) {
+      console.error(e);
+      showToast('Erro ao gerar planilha Excel.', 'error');
     }
   };
 
@@ -234,22 +499,43 @@ export function TeachingPlanEditor() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {plan && (
             <>
               <button
+                type="button"
+                onClick={() => setIsEditing(prev => !prev)}
+                className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 border transition-all cursor-pointer ${
+                  isEditing
+                    ? 'bg-primary text-white border-primary shadow-md'
+                    : 'bg-industrial-800 border-industrial-700 hover:bg-industrial-700 text-slate-200'
+                }`}
+              >
+                <Edit3 size={14} />
+                {isEditing ? 'Concluir Edição Inline' : 'Editar Campos'}
+              </button>
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="px-3.5 py-2 bg-industrial-800 border border-emerald-500/30 hover:bg-emerald-500/10 text-emerald-400 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <FileSpreadsheet size={15} /> Exportar Excel (.xlsx)
+              </button>
+              <button
+                type="button"
                 onClick={handlePrint}
-                className="px-4 py-2 bg-industrial-800 border border-industrial-700 hover:bg-industrial-700 text-slate-300 rounded-xl font-medium text-sm flex items-center gap-2 transition-all"
+                className="px-3.5 py-2 bg-industrial-800 border border-industrial-700 hover:bg-industrial-700 text-slate-300 rounded-xl font-medium text-xs flex items-center gap-1.5 transition-all cursor-pointer"
               >
                 <Printer size={15} /> Imprimir / PDF
               </button>
               <button
+                type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="px-4 py-2 bg-accent hover:bg-emerald-600 disabled:opacity-50 text-white rounded-xl font-bold text-sm flex items-center gap-2 transition-all shadow-md"
+                className="px-4 py-2 bg-accent hover:bg-emerald-600 disabled:opacity-50 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
               >
                 <Save size={15} />
-                {saving ? 'Salvando...' : 'Salvar Plano'}
+                {saving ? 'Salvando...' : 'Salvar e Sincronizar'}
               </button>
             </>
           )}
@@ -323,15 +609,15 @@ export function TeachingPlanEditor() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5 p-3 bg-industrial-900/60 rounded-xl border border-industrial-700/40">
             <div>
               <p className="text-[9px] uppercase font-bold text-slate-500 mb-1.5">Capacidades Técnicas</p>
-              <TagList items={mod.technicalCapabilities ?? []} />
+              <TagList items={mod.technicalCapabilities ?? mod.capacidadesTecnicas ?? classPlan?.msep?.capacidadesTecnicas ?? []} />
             </div>
             <div>
               <p className="text-[9px] uppercase font-bold text-slate-500 mb-1.5">Conhecimentos</p>
-              <TagList items={mod.knowledge ?? []} />
+              <TagList items={mod.knowledge ?? mod.conhecimentos ?? classPlan?.msep?.conhecimentos ?? []} />
             </div>
             <div>
               <p className="text-[9px] uppercase font-bold text-slate-500 mb-1.5">Cap. Sociais / Metodológicas</p>
-              <TagList items={mod.socioemotionalCapabilities ?? []} />
+              <TagList items={mod.socioemotionalCapabilities ?? mod.capacidadesSocioemocionais ?? classPlan?.msep?.capacidadesSocioemocionais ?? []} />
             </div>
           </div>
         )}
@@ -413,29 +699,75 @@ export function TeachingPlanEditor() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="bg-industrial-900 rounded-xl p-4 border border-industrial-700/50 print:border-gray-200 print:bg-gray-50">
                     <p className="text-[9px] uppercase font-bold text-slate-500 mb-2">Contexto</p>
-                    <p className="text-sm text-slate-300 leading-relaxed print:text-gray-700">{plan.situacaoAprendizagem.contexto}</p>
+                    {isEditing ? (
+                      <textarea
+                        value={plan.situacaoAprendizagem.contexto}
+                        onChange={e =>
+                          setPlan({
+                            ...plan,
+                            situacaoAprendizagem: { ...plan.situacaoAprendizagem, contexto: e.target.value },
+                          })
+                        }
+                        rows={4}
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-white outline-none"
+                      />
+                    ) : (
+                      <p className="text-sm text-slate-300 leading-relaxed print:text-gray-700">{plan.situacaoAprendizagem.contexto}</p>
+                    )}
                   </div>
                   <div className="bg-industrial-900 rounded-xl p-4 border border-industrial-700/50 print:border-gray-200 print:bg-gray-50">
                     <p className="text-[9px] uppercase font-bold text-slate-500 mb-2">Desafio</p>
-                    <p className="text-sm text-slate-300 leading-relaxed print:text-gray-700">{plan.situacaoAprendizagem.desafio}</p>
+                    {isEditing ? (
+                      <textarea
+                        value={plan.situacaoAprendizagem.desafio}
+                        onChange={e =>
+                          setPlan({
+                            ...plan,
+                            situacaoAprendizagem: { ...plan.situacaoAprendizagem, desafio: e.target.value },
+                          })
+                        }
+                        rows={4}
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-white outline-none"
+                      />
+                    ) : (
+                      <p className="text-sm text-slate-300 leading-relaxed print:text-gray-700">{plan.situacaoAprendizagem.desafio}</p>
+                    )}
                   </div>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {[
-                    { label: 'Atividades', items: plan.situacaoAprendizagem.atividades },
-                    { label: 'Recursos', items: plan.situacaoAprendizagem.recursos },
-                    { label: 'Resultados Esperados', items: plan.situacaoAprendizagem.resultadosEsperados },
-                  ].map(({ label, items }) => (
+                  {([
+                    { key: 'atividades' as const, label: 'Atividades', items: plan.situacaoAprendizagem.atividades },
+                    { key: 'recursos' as const, label: 'Recursos', items: plan.situacaoAprendizagem.recursos },
+                    { key: 'resultadosEsperados' as const, label: 'Resultados Esperados', items: plan.situacaoAprendizagem.resultadosEsperados },
+                  ]).map(({ key, label, items }) => (
                     <div key={label} className="bg-industrial-900 rounded-xl p-4 border border-industrial-700/50 print:border-gray-200 print:bg-gray-50">
                       <p className="text-[9px] uppercase font-bold text-slate-500 mb-2">{label}</p>
-                      <ul className="space-y-1">
-                        {items.map((item, i) => (
-                          <li key={i} className="flex gap-2 text-xs text-slate-300 print:text-gray-700">
-                            <span className="text-primary mt-0.5 flex-shrink-0">›</span>
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
+                      {isEditing ? (
+                        <textarea
+                          value={items.join('\n')}
+                          onChange={e =>
+                            setPlan({
+                              ...plan,
+                              situacaoAprendizagem: {
+                                ...plan.situacaoAprendizagem,
+                                [key]: e.target.value.split('\n').filter(Boolean),
+                              },
+                            })
+                          }
+                          rows={4}
+                          placeholder="Um item por linha..."
+                          className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2 text-xs text-white outline-none"
+                        />
+                      ) : (
+                        <ul className="space-y-1">
+                          {items.map((item, i) => (
+                            <li key={i} className="flex gap-2 text-xs text-slate-300 print:text-gray-700">
+                              <span className="text-primary mt-0.5 flex-shrink-0">›</span>
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -456,29 +788,132 @@ export function TeachingPlanEditor() {
               {expandedSections.didatico ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
             </button>
             {expandedSections.didatico && (
-              <div className="px-6 pb-6 pt-0 print:pt-6">
+              <div className="px-6 pb-6 pt-0 print:pt-6 space-y-3">
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs min-w-[600px]">
                     <thead>
                       <tr className="border-b border-industrial-700">
-                        {['Estratégia', 'Conteúdo', 'Recursos', 'CH (h)', 'Intervenção do Docente'].map(h => (
-                          <th key={h} className="text-left text-[9px] uppercase font-bold text-slate-500 py-2 pr-4">{h}</th>
+                        {['Estratégia', 'Conteúdo', 'Recursos', 'CH (h)', 'Intervenção do Docente', ...(isEditing ? [''] : [])].map((h, idx) => (
+                          <th key={idx} className="text-left text-[9px] uppercase font-bold text-slate-500 py-2 pr-4">{h}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-industrial-700/50">
                       {plan.planejamentoDidatico.map((row: DidacticStrategy, i: number) => (
                         <tr key={i} className="hover:bg-industrial-700/20 transition-colors">
-                          <td className="py-3 pr-4 text-primary font-semibold">{row.estrategia}</td>
-                          <td className="py-3 pr-4 text-slate-300">{row.conteudo}</td>
-                          <td className="py-3 pr-4 text-slate-400">{row.recursos}</td>
-                          <td className="py-3 pr-4 font-mono font-bold text-white">{row.cargaHoraria}h</td>
-                          <td className="py-3 text-slate-400 italic">{row.intervencao}</td>
+                          {isEditing ? (
+                            <>
+                              <td className="py-2 pr-2">
+                                <input
+                                  type="text"
+                                  value={row.estrategia}
+                                  onChange={e => {
+                                    const list = [...plan.planejamentoDidatico];
+                                    list[i] = { ...list[i], estrategia: e.target.value };
+                                    setPlan({ ...plan, planejamentoDidatico: list });
+                                  }}
+                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  type="text"
+                                  value={row.conteudo}
+                                  onChange={e => {
+                                    const list = [...plan.planejamentoDidatico];
+                                    list[i] = { ...list[i], conteudo: e.target.value };
+                                    setPlan({ ...plan, planejamentoDidatico: list });
+                                  }}
+                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  type="text"
+                                  value={row.recursos}
+                                  onChange={e => {
+                                    const list = [...plan.planejamentoDidatico];
+                                    list[i] = { ...list[i], recursos: e.target.value };
+                                    setPlan({ ...plan, planejamentoDidatico: list });
+                                  }}
+                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </td>
+                              <td className="py-2 pr-2 w-20">
+                                <input
+                                  type="number"
+                                  value={row.cargaHoraria}
+                                  onChange={e => {
+                                    const list = [...plan.planejamentoDidatico];
+                                    list[i] = { ...list[i], cargaHoraria: Number(e.target.value) };
+                                    setPlan({ ...plan, planejamentoDidatico: list });
+                                  }}
+                                  className="w-16 bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white font-mono"
+                                />
+                              </td>
+                              <td className="py-2 pr-2">
+                                <input
+                                  type="text"
+                                  value={row.intervencao}
+                                  onChange={e => {
+                                    const list = [...plan.planejamentoDidatico];
+                                    list[i] = { ...list[i], intervencao: e.target.value };
+                                    setPlan({ ...plan, planejamentoDidatico: list });
+                                  }}
+                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </td>
+                              <td className="py-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const list = plan.planejamentoDidatico.filter((_, idx) => idx !== i);
+                                    setPlan({ ...plan, planejamentoDidatico: list });
+                                  }}
+                                  className="p-1.5 text-red-400 hover:bg-red-500/10 rounded cursor-pointer"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td className="py-3 pr-4 text-primary font-semibold">{row.estrategia}</td>
+                              <td className="py-3 pr-4 text-slate-300">{row.conteudo}</td>
+                              <td className="py-3 pr-4 text-slate-400">{row.recursos}</td>
+                              <td className="py-3 pr-4 font-mono font-bold text-white">{row.cargaHoraria}h</td>
+                              <td className="py-3 text-slate-400 italic">{row.intervencao}</td>
+                            </>
+                          )}
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+                {isEditing && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPlan({
+                        ...plan,
+                        planejamentoDidatico: [
+                          ...plan.planejamentoDidatico,
+                          {
+                            estrategia: 'Nova Estratégia Didática',
+                            conteudo: 'Conteúdos abordados',
+                            recursos: 'Laboratório / Quadro',
+                            cargaHoraria: 4,
+                            intervencao: 'Mediação docente',
+                            capacidades: plan.competencias.capacidadesTecnicas.slice(0, 1),
+                          },
+                        ],
+                      })
+                    }
+                    className="px-3 py-1.5 bg-primary/15 border border-primary/30 text-primary rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus size={14} /> Adicionar Linha ao Planejamento Didático
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -502,8 +937,50 @@ export function TeachingPlanEditor() {
                   <div><span className="text-slate-500">Periodicidade: </span><span className="text-white font-medium">{plan.avaliacaoFormativa.periodicidade}</span></div>
                 </div>
                 <div className="space-y-2">
-                  {plan.avaliacaoFormativa.criterios.map((c, i) => <CriterioRow key={i} c={c} index={i} />)}
+                  {plan.avaliacaoFormativa.criterios.map((c, i) => (
+                    <CriterioRow
+                      key={i}
+                      c={c}
+                      index={i}
+                      isEditing={isEditing}
+                      onChange={updated => {
+                        const list = [...plan.avaliacaoFormativa.criterios];
+                        list[i] = updated;
+                        setPlan({
+                          ...plan,
+                          avaliacaoFormativa: { ...plan.avaliacaoFormativa, criterios: list },
+                        });
+                      }}
+                      onDelete={() => {
+                        const list = plan.avaliacaoFormativa.criterios.filter((_, idx) => idx !== i);
+                        setPlan({
+                          ...plan,
+                          avaliacaoFormativa: { ...plan.avaliacaoFormativa, criterios: list },
+                        });
+                      }}
+                    />
+                  ))}
                 </div>
+                {isEditing && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPlan({
+                        ...plan,
+                        avaliacaoFormativa: {
+                          ...plan.avaliacaoFormativa,
+                          criterios: [
+                            ...plan.avaliacaoFormativa.criterios,
+                            { criterio: 'Novo critério de avaliação formativa', evidencia: 'Observação em prática de laboratório', tipo: 'critico' },
+                          ],
+                        },
+                      })
+                    }
+                    className="px-3 py-1.5 bg-accent/15 border border-accent/30 text-accent rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus size={14} /> Adicionar Critério Formativo
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -524,17 +1001,63 @@ export function TeachingPlanEditor() {
               <div className="px-6 pb-6 pt-0 print:pt-6 space-y-5">
                 <div className="bg-industrial-900 rounded-xl p-5 border border-industrial-700/60">
                   <p className="text-[9px] uppercase font-bold text-orange-400 mb-1">Título da Atividade Somativa</p>
-                  <p className="text-base font-bold text-white mb-3">{plan.situacaoProblema.titulo}</p>
-                  <p className="text-sm text-slate-300 leading-relaxed mb-4">{plan.situacaoProblema.descricao}</p>
+                  {isEditing ? (
+                    <div className="space-y-3 mb-3">
+                      <input
+                        type="text"
+                        value={plan.situacaoProblema.titulo}
+                        onChange={e =>
+                          setPlan({
+                            ...plan,
+                            situacaoProblema: { ...plan.situacaoProblema, titulo: e.target.value },
+                          })
+                        }
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg px-3 py-1.5 text-sm font-bold text-white outline-none"
+                      />
+                      <textarea
+                        value={plan.situacaoProblema.descricao}
+                        onChange={e =>
+                          setPlan({
+                            ...plan,
+                            situacaoProblema: { ...plan.situacaoProblema, descricao: e.target.value },
+                          })
+                        }
+                        rows={3}
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-white outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-base font-bold text-white mb-3">{plan.situacaoProblema.titulo}</p>
+                      <p className="text-sm text-slate-300 leading-relaxed mb-4">{plan.situacaoProblema.descricao}</p>
+                    </>
+                  )}
                   <div>
                     <p className="text-[9px] uppercase font-bold text-slate-500 mb-2">Entregáveis</p>
-                    <ul className="space-y-1">
-                      {plan.situacaoProblema.entregaveis.map((e, i) => (
-                        <li key={i} className="flex gap-2 text-xs text-slate-300">
-                          <span className="text-orange-400 mt-0.5 flex-shrink-0">›</span><span>{e}</span>
-                        </li>
-                      ))}
-                    </ul>
+                    {isEditing ? (
+                      <textarea
+                        value={plan.situacaoProblema.entregaveis.join('\n')}
+                        onChange={e =>
+                          setPlan({
+                            ...plan,
+                            situacaoProblema: {
+                              ...plan.situacaoProblema,
+                              entregaveis: e.target.value.split('\n').filter(Boolean),
+                            },
+                          })
+                        }
+                        rows={3}
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2 text-xs text-white outline-none"
+                      />
+                    ) : (
+                      <ul className="space-y-1">
+                        {plan.situacaoProblema.entregaveis.map((e, i) => (
+                          <li key={i} className="flex gap-2 text-xs text-slate-300">
+                            <span className="text-orange-400 mt-0.5 flex-shrink-0">›</span><span>{e}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </div>
 
@@ -544,8 +1067,50 @@ export function TeachingPlanEditor() {
                     <span className="text-[9px] text-slate-500">Instrumento: {plan.avaliacaoSomativa.instrumento}</span>
                   </div>
                   <div className="space-y-2">
-                    {plan.avaliacaoSomativa.criterios.map((c, i) => <CriterioRow key={i} c={c} index={i} />)}
+                    {plan.avaliacaoSomativa.criterios.map((c, i) => (
+                      <CriterioRow
+                        key={i}
+                        c={c}
+                        index={i}
+                        isEditing={isEditing}
+                        onChange={updated => {
+                          const list = [...plan.avaliacaoSomativa.criterios];
+                          list[i] = updated;
+                          setPlan({
+                            ...plan,
+                            avaliacaoSomativa: { ...plan.avaliacaoSomativa, criterios: list },
+                          });
+                        }}
+                        onDelete={() => {
+                          const list = plan.avaliacaoSomativa.criterios.filter((_, idx) => idx !== i);
+                          setPlan({
+                            ...plan,
+                            avaliacaoSomativa: { ...plan.avaliacaoSomativa, criterios: list },
+                          });
+                        }}
+                      />
+                    ))}
                   </div>
+                  {isEditing && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPlan({
+                          ...plan,
+                          avaliacaoSomativa: {
+                            ...plan.avaliacaoSomativa,
+                            criterios: [
+                              ...plan.avaliacaoSomativa.criterios,
+                              { criterio: 'Novo critério somativo', evidencia: 'Entrega funcional validada', tipo: 'critico' },
+                            ],
+                          },
+                        })
+                      }
+                      className="mt-2 px-3 py-1.5 bg-orange-500/15 border border-orange-500/30 text-orange-400 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus size={14} /> Adicionar Critério Somativo
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -617,17 +1182,26 @@ export function TeachingPlanEditor() {
           </div>
 
           {/* Bottom save bar */}
-          <div className="flex justify-end gap-3 print:hidden pb-4">
+          <div className="flex flex-wrap justify-end gap-3 print:hidden pb-4">
             <button
+              type="button"
+              onClick={handleExportExcel}
+              className="px-4 py-2 bg-industrial-800 border border-emerald-500/30 hover:bg-emerald-500/10 text-emerald-400 rounded-xl font-bold text-sm flex items-center gap-2 transition-all cursor-pointer"
+            >
+              <FileSpreadsheet size={15} /> Exportar Excel (.xlsx)
+            </button>
+            <button
+              type="button"
               onClick={handlePrint}
-              className="px-4 py-2 bg-industrial-800 border border-industrial-700 hover:bg-industrial-700 text-slate-300 rounded-xl font-medium text-sm flex items-center gap-2 transition-all"
+              className="px-4 py-2 bg-industrial-800 border border-industrial-700 hover:bg-industrial-700 text-slate-300 rounded-xl font-medium text-sm flex items-center gap-2 transition-all cursor-pointer"
             >
               <Printer size={15} /> Imprimir / PDF
             </button>
             <button
+              type="button"
               onClick={handleSave}
               disabled={saving}
-              className="px-5 py-2.5 bg-accent hover:bg-emerald-600 disabled:opacity-50 text-white rounded-xl font-bold text-sm flex items-center gap-2 transition-all shadow-md"
+              className="px-5 py-2.5 bg-accent hover:bg-emerald-600 disabled:opacity-50 text-white rounded-xl font-bold text-sm flex items-center gap-2 transition-all shadow-md cursor-pointer"
             >
               <Save size={15} />
               {saving ? 'Salvando...' : 'Salvar Plano no Sistema'}
