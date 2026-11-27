@@ -198,7 +198,7 @@ export function CurricularUnits() {
                       </div>
 
                       <div className="space-y-4">
-                        <h4 className="text-sm font-bold text-indigo-400 flex items-center gap-2 uppercase tracking-widest">
+                        <h4 className="text-sm font-bold text-cyan-400 flex items-center gap-2 uppercase tracking-widest">
                           <Users size={16} />
                           Capacidades Socioemocionais
                         </h4>
@@ -207,10 +207,10 @@ export function CurricularUnits() {
                             (module.socioemotionalCapabilities || module.capacidadesSocioemocionais || selectedPlan.msep?.capacidadesSocioemocionais || []).map((cap: string, i: number) => (
                               <li key={i} className="flex items-center justify-between gap-2 text-sm text-slate-300 bg-industrial-800 p-3 rounded-lg border border-industrial-700/30">
                                 <div className="flex items-center gap-2">
-                                  <ShieldCheck size={14} className="text-indigo-500 shrink-0" />
+                                  <ShieldCheck size={14} className="text-cyan-500 shrink-0" />
                                   <span>{cap}</span>
                                 </div>
-                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shrink-0">
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0">
                                   Socioemocional
                                 </span>
                               </li>

@@ -581,7 +581,7 @@ export function Dashboard() {
           Para visualizar os painéis analíticos, cadastre planos de curso e alunos no sistema escolar.
         </p>
         <div className="flex justify-center">
-          <a href="/classes" className="px-6 py-2.5 bg-primary hover:bg-blue-600 text-white rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer">
+          <a href="/classes" className="px-6 py-2.5 bg-primary hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer">
             Cadastrar Turmas
           </a>
         </div>
@@ -595,7 +595,7 @@ export function Dashboard() {
   const renderVisaoGeral = () => (
     <div className="space-y-8">
       {/* Topo / Filtros Globais */}
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6 bg-industrial-900/40 p-6 border border-industrial-700 rounded-none">
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6 bg-industrial-800 p-6 border border-industrial-700 border-l-4 border-l-primary rounded-2xl shadow-lg">
         <div>
           <h1 className="text-2xl font-bold text-white uppercase tracking-widest flex items-center gap-2">
             <BarChart2 className="text-primary" size={24} />
@@ -614,7 +614,7 @@ export function Dashboard() {
               <select
                 value={filterTurno}
                 onChange={e => setFilterTurno(e.target.value)}
-                className="bg-industrial-950 border-2 border-industrial-750 hover:border-primary text-white text-xs font-bold px-4 py-2 pr-8 outline-none rounded-none transition-all cursor-pointer appearance-none uppercase tracking-wider"
+                className="bg-industrial-950 border-2 border-industrial-750 hover:border-primary text-white text-xs font-bold px-4 py-2 pr-8 outline-none rounded-2xl shadow-lg transition-all cursor-pointer appearance-none uppercase tracking-wider"
               >
                 <option value="todos">Todos os Turnos</option>
                 <option value="manha">Manhã</option>
@@ -631,7 +631,7 @@ export function Dashboard() {
               <select
                 value={filterPeriodo}
                 onChange={e => setFilterPeriodo(e.target.value)}
-                className="bg-industrial-950 border-2 border-industrial-750 hover:border-primary text-white text-xs font-bold px-4 py-2 pr-8 outline-none rounded-none transition-all cursor-pointer appearance-none uppercase tracking-wider"
+                className="bg-industrial-950 border-2 border-industrial-750 hover:border-primary text-white text-xs font-bold px-4 py-2 pr-8 outline-none rounded-2xl shadow-lg transition-all cursor-pointer appearance-none uppercase tracking-wider"
               >
                 <option value="todos">Todos Semestres</option>
                 <option value="1">1º Semestre</option>
@@ -645,7 +645,7 @@ export function Dashboard() {
 
       {/* Cards de KPIs Escolares */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className={`p-6 border-2 rounded-none transition-colors ${schoolSummary.criticalCount > 0 ? 'bg-red-950/20 border-red-900/60' : 'bg-industrial-800 border-industrial-700'}`}>
+        <div className={`p-6 border-2 rounded-2xl shadow-lg transition-colors ${schoolSummary.criticalCount > 0 ? 'bg-red-950/20 border-red-900/60' : 'bg-industrial-800 border-industrial-700'}`}>
           <div className="flex justify-between items-start mb-4">
             <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Alunos em Risco Global</span>
             <ShieldAlert className={schoolSummary.criticalCount > 0 ? 'text-red-500 animate-pulse' : 'text-slate-500'} size={20} />
@@ -659,7 +659,7 @@ export function Dashboard() {
           </p>
         </div>
 
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg">
           <div className="flex justify-between items-start mb-4">
             <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Assiduidade Geral</span>
             <Users className="text-primary" size={20} />
@@ -668,26 +668,26 @@ export function Dashboard() {
             <span className="text-3xl font-extrabold text-white">{schoolSummary.attendanceRate}%</span>
             <span className="text-xs text-slate-500 font-mono">frequência</span>
           </div>
-          <div className="w-full bg-industrial-950 h-1.5 mt-3 overflow-hidden rounded-none border border-industrial-750">
+          <div className="w-full bg-industrial-950 h-1.5 mt-3 overflow-hidden rounded-2xl shadow-lg border border-industrial-750">
             <div className="bg-emerald-500 h-full" style={{ width: `${schoolSummary.attendanceRate}%` }} />
           </div>
         </div>
 
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg">
           <div className="flex justify-between items-start mb-4">
             <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Aproveitamento Médio</span>
-            <TrendingUp className="text-indigo-400" size={20} />
+            <TrendingUp className="text-primary" size={20} />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-white">{schoolSummary.averageGrade}</span>
             <span className="text-xs text-slate-500 font-mono">média geral</span>
           </div>
-          <div className="w-full bg-industrial-950 h-1.5 mt-3 overflow-hidden rounded-none border border-industrial-750">
-            <div className="bg-indigo-500 h-full" style={{ width: `${schoolSummary.averageGrade}%` }} />
+          <div className="w-full bg-industrial-950 h-1.5 mt-3 overflow-hidden rounded-2xl shadow-lg border border-industrial-750">
+            <div className="bg-primary h-full" style={{ width: `${schoolSummary.averageGrade}%` }} />
           </div>
         </div>
 
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg">
           <div className="flex justify-between items-start mb-4">
             <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Capacidade Instalada</span>
             <Users className="text-amber-500" size={20} />
@@ -767,10 +767,10 @@ export function Dashboard() {
       {/* Linha Inferior: Rankings de Turmas e Disciplinas Gargalo */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Ranking de Turmas */}
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none flex flex-col justify-between">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg flex flex-col justify-between">
           <div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-1 flex items-center gap-2">
-              <TrendingUp size={16} className="text-indigo-400" />
+              <TrendingUp size={16} className="text-primary" />
               Ranking de Desempenho (Proficiência de Turmas)
             </h3>
             <p className="text-[10px] text-slate-400 font-mono mb-4">Turmas organizadas pela média geral acumulada nos lançamentos reais.</p>
@@ -788,7 +788,7 @@ export function Dashboard() {
                     </span>
                     <span className="text-white font-bold truncate uppercase">{item.name}</span>
                   </span>
-                  <span className="text-indigo-400 font-bold">{item.averageGrade}%</span>
+                  <span className="text-primary font-bold">{item.averageGrade}%</span>
                 </div>
               ))
             )}
@@ -796,7 +796,7 @@ export function Dashboard() {
         </div>
 
         {/* Disciplinas com Maior Reprovação (Gargalos) */}
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none flex flex-col justify-between">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg flex flex-col justify-between">
           <div>
             <h3 className="text-sm font-bold text-red-400 uppercase tracking-wider mb-1 flex items-center gap-2">
               <ShieldAlert size={16} />
@@ -819,7 +819,7 @@ export function Dashboard() {
                       {disc.reprovRate}% Retenção
                     </span>
                   </div>
-                  <div className="w-full bg-industrial-950 h-2.5 overflow-hidden rounded-none border border-industrial-750 flex">
+                  <div className="w-full bg-industrial-950 h-2.5 overflow-hidden rounded-2xl shadow-lg border border-industrial-750 flex">
                     <div className="bg-red-500/80 h-full" style={{ width: `${disc.reprovRate}%` }} />
                   </div>
                 </div>
@@ -837,7 +837,7 @@ export function Dashboard() {
   const renderVisaoTurma = () => (
     <div className="space-y-8">
       {/* Botão de Retorno e Identificação */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-industrial-900/40 p-6 border border-industrial-700 rounded-none">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-industrial-900/40 p-6 border border-industrial-700 rounded-2xl shadow-lg">
         <div className="space-y-2">
           <button 
             onClick={() => setViewMode('geral')}
@@ -862,7 +862,7 @@ export function Dashboard() {
               <select
                 value={selectedModuleIndex}
                 onChange={e => setSelectedModuleIndex(Number(e.target.value))}
-                className="bg-industrial-950 border-2 border-industrial-750 hover:border-primary text-white text-xs font-bold px-4 py-2.5 pr-8 outline-none rounded-none transition-all cursor-pointer appearance-none uppercase tracking-wider"
+                className="bg-industrial-950 border-2 border-industrial-750 hover:border-primary text-white text-xs font-bold px-4 py-2.5 pr-8 outline-none rounded-2xl shadow-lg transition-all cursor-pointer appearance-none uppercase tracking-wider"
               >
                 {classes.find(c => c.id === selectedClassId)?.modules?.map((m, idx) => (
                   <option key={idx} value={idx}>
@@ -878,7 +878,7 @@ export function Dashboard() {
 
       {/* Grid de KPIs Consolidados */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className={`p-6 border-2 rounded-none transition-colors ${activeClassSummary.criticalCount > 0 ? 'bg-red-950/20 border-red-900/60' : 'bg-industrial-800 border-industrial-700'}`}>
+        <div className={`p-6 border-2 rounded-2xl shadow-lg transition-colors ${activeClassSummary.criticalCount > 0 ? 'bg-red-950/20 border-red-900/60' : 'bg-industrial-800 border-industrial-700'}`}>
           <div className="flex justify-between items-start mb-4">
             <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500">Risco Crítico</span>
             <ShieldAlert className={activeClassSummary.criticalCount > 0 ? 'text-red-500 animate-pulse' : 'text-slate-500'} size={20} />
@@ -889,7 +889,7 @@ export function Dashboard() {
           </div>
         </div>
 
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg">
           <div className="flex justify-between items-start mb-4">
             <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Assiduidade Turma</span>
             <Users className="text-primary" size={20} />
@@ -897,12 +897,12 @@ export function Dashboard() {
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-white">{activeClassSummary.attendanceRate}%</span>
           </div>
-          <div className="w-full bg-industrial-950 h-1.5 mt-3 overflow-hidden rounded-none border border-industrial-750">
+          <div className="w-full bg-industrial-950 h-1.5 mt-3 overflow-hidden rounded-2xl shadow-lg border border-industrial-750">
             <div className="bg-emerald-500 h-full" style={{ width: `${activeClassSummary.attendanceRate}%` }} />
           </div>
         </div>
 
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg">
           <div className="flex justify-between items-start mb-4">
             <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Aulas c/ Chamada Gravada</span>
             <Calendar className="text-amber-500" size={20} />
@@ -911,15 +911,15 @@ export function Dashboard() {
             <span className="text-3xl font-extrabold text-white">{cronometro.rate}%</span>
             <span className="text-xs text-slate-400 font-mono">{cronometro.completed}/{cronometro.planned} aulas</span>
           </div>
-          <div className="w-full bg-industrial-950 h-1.5 mt-3 overflow-hidden rounded-none border border-industrial-750">
+          <div className="w-full bg-industrial-950 h-1.5 mt-3 overflow-hidden rounded-2xl shadow-lg border border-industrial-750">
             <div className="bg-amber-500 h-full" style={{ width: `${cronometro.rate}%` }} />
           </div>
         </div>
 
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg">
           <div className="flex justify-between items-start mb-4">
             <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 font-mono">Média Geral / Dispersão</span>
-            <TrendingUp className="text-indigo-400" size={20} />
+            <TrendingUp className="text-primary" size={20} />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-white">{activeClassSummary.averageGrade}</span>
@@ -932,7 +932,7 @@ export function Dashboard() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         
         {/* Scatter Plot */}
-        <div className="xl:col-span-2 bg-industrial-800 border border-industrial-700 p-6 rounded-none flex flex-col justify-between">
+        <div className="xl:col-span-2 bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg flex flex-col justify-between">
           <div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-1 flex items-center gap-2">
               <Activity size={16} className="text-primary" />
@@ -949,8 +949,8 @@ export function Dashboard() {
               <div className="bg-emerald-500/10" />
             </div>
 
-            <span className="absolute bottom-2 left-2 text-[9px] font-bold text-red-500 uppercase tracking-widest bg-red-950/40 px-1.5 py-0.5 rounded-none border border-red-900/30">Área Crítica</span>
-            <span className="absolute top-2 right-2 text-[9px] font-bold text-emerald-400 uppercase tracking-widest bg-emerald-950/40 px-1.5 py-0.5 rounded-none border border-emerald-900/30">Excelente/Estável</span>
+            <span className="absolute bottom-2 left-2 text-[9px] font-bold text-red-500 uppercase tracking-widest bg-red-950/40 px-1.5 py-0.5 rounded-2xl shadow-lg border border-red-900/30">Área Crítica</span>
+            <span className="absolute top-2 right-2 text-[9px] font-bold text-emerald-400 uppercase tracking-widest bg-emerald-950/40 px-1.5 py-0.5 rounded-2xl shadow-lg border border-emerald-900/30">Excelente/Estável</span>
 
             {studentMetrics.map((st) => {
               const bottomPercent = st.averageGrade;
@@ -974,7 +974,7 @@ export function Dashboard() {
                     left: `${Math.max(2, Math.min(98, leftPercent))}%` 
                   }}
                 >
-                  <div className="hidden group-hover:block absolute bottom-6 left-1/2 -translate-x-1/2 bg-industrial-950 border-2 border-industrial-700 px-3 py-2 text-[10px] rounded-none text-white whitespace-nowrap z-50 font-mono shadow-2xl">
+                  <div className="hidden group-hover:block absolute bottom-6 left-1/2 -translate-x-1/2 bg-industrial-950 border-2 border-industrial-700 px-3 py-2 text-[10px] rounded-2xl shadow-lg text-white whitespace-nowrap z-50 font-mono shadow-2xl">
                     <p className="font-bold text-slate-200">{st.name.toUpperCase()}</p>
                     <p className="text-slate-400 mt-1">Nota: <span className="text-white font-bold">{st.averageGrade}</span> | Presença: <span className="text-white font-bold">{st.attendanceRate}%</span></p>
                     <p className={`mt-1 font-bold ${!st.hasData ? 'text-slate-400' : st.status === 'critical' ? 'text-red-400' : st.status === 'warning' ? 'text-amber-400' : 'text-emerald-400'}`}>
@@ -994,7 +994,7 @@ export function Dashboard() {
         </div>
 
         {/* Heatmap de Absenteísmo */}
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none flex flex-col justify-between">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg flex flex-col justify-between">
           <div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-1 flex items-center gap-2">
               <Clock size={16} className="text-amber-500" />
@@ -1030,7 +1030,7 @@ export function Dashboard() {
                   return (
                     <div 
                       key={`${day}-${period}`}
-                      className="h-9 flex items-center justify-center rounded-none text-xs transition-colors font-mono"
+                      className="h-9 flex items-center justify-center rounded-2xl shadow-lg text-xs transition-colors font-mono"
                       title={`${day} no ${period}: ${count} faltas`}
                     >
                       <div className={`w-full h-full flex items-center justify-center ${colorClass}`}>
@@ -1053,7 +1053,7 @@ export function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         
         {/* Alunos sob Risco */}
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none flex flex-col justify-between">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg flex flex-col justify-between">
           <div>
             <h3 className="text-sm font-bold text-red-400 uppercase tracking-wider mb-1 flex items-center gap-2">
               <ShieldAlert size={16} />
@@ -1069,7 +1069,7 @@ export function Dashboard() {
           ) : (
             <div className="space-y-3 flex-1">
               {criticalStudents.map(st => (
-                <div key={st.id} className="bg-industrial-900/60 border border-industrial-750 p-3.5 flex justify-between items-center rounded-none hover:border-red-900/50 transition-colors">
+                <div key={st.id} className="bg-industrial-900/60 border border-industrial-750 p-3.5 flex justify-between items-center rounded-2xl shadow-lg hover:border-red-900/50 transition-colors">
                   <div className="space-y-1">
                     <p className="text-xs font-bold text-white">{st.name.toUpperCase()}</p>
                     <p className="text-[10px] text-slate-500 font-mono">RA: {st.ra}</p>
@@ -1097,10 +1097,10 @@ export function Dashboard() {
         </div>
 
         {/* Gargalos Pedagógicos */}
-        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-none flex flex-col justify-between">
+        <div className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg flex flex-col justify-between">
           <div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-1 flex items-center gap-2">
-              <BookOpen size={16} className="text-indigo-400" />
+              <BookOpen size={16} className="text-primary" />
               Proficiência por Competência (MSEP)
             </h3>
             <p className="text-[10px] text-slate-400 font-mono mb-6">Média real de aproveitamento da turma nas capacidades do módulo selecionado.</p>
@@ -1126,7 +1126,7 @@ export function Dashboard() {
                       </span>
                     </div>
 
-                    <div className="w-full bg-industrial-950 h-3 overflow-hidden rounded-none border border-industrial-750 flex">
+                    <div className="w-full bg-industrial-950 h-3 overflow-hidden rounded-2xl shadow-lg border border-industrial-750 flex">
                       <div 
                         className={`h-full ${barColor} transition-all duration-500`}
                         style={{ width: `${comp.average}%` }}

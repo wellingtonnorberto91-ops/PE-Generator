@@ -881,7 +881,7 @@ export function Schedules() {
                             let cellBg = '';
                             if (isActive) {
                               if (row.type === 'formativa') {
-                                cellBg = 'bg-purple-600/40 border border-purple-500/20'; // Purple formative
+                                cellBg = 'bg-amber-500/35 border border-amber-400/30'; // Purple formative
                               } else if (row.type === 'somativa') {
                                 cellBg = 'bg-blue-600/50 border border-blue-500/30'; // Dark Blue somativa
                               } else {
@@ -907,7 +907,7 @@ export function Schedules() {
                     <span>Aulas previstas</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="w-3.5 h-3.5 bg-purple-600/40 border border-purple-500/20 rounded" />
+                    <div className="w-3.5 h-3.5 bg-amber-500/35 border border-amber-400/30 rounded" />
                     <span>Situação Formativa</span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -972,7 +972,7 @@ export function Schedules() {
                                   <span className="text-slate-400">Total Avaliados: {totalEvaluated}</span>
                                   <div className="flex gap-3">
                                     <span className="text-emerald-400">Destaque: {countD}</span>
-                                    <span className="text-indigo-400">Satisfatório: {countS}</span>
+                                    <span className="text-primary">Satisfatório: {countS}</span>
                                     <span className="text-red-400">Não Sat.: {countNS}</span>
                                   </div>
                                 </div>
@@ -982,7 +982,7 @@ export function Schedules() {
                                     <div className="bg-emerald-500 h-full" style={{ width: `${(countD / totalEvaluated) * 100}%` }} title={`Destaque: ${countD}`} />
                                   )}
                                   {countS > 0 && (
-                                    <div className="bg-indigo-500 h-full" style={{ width: `${(countS / totalEvaluated) * 100}%` }} title={`Satisfatório: ${countS}`} />
+                                    <div className="bg-primary h-full" style={{ width: `${(countS / totalEvaluated) * 100}%` }} title={`Satisfatório: ${countS}`} />
                                   )}
                                   {countNS > 0 && (
                                     <div className="bg-red-500 h-full" style={{ width: `${(countNS / totalEvaluated) * 100}%` }} title={`Não Satisfatório: ${countNS}`} />
