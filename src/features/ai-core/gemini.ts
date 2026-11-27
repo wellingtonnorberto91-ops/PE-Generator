@@ -1,9 +1,468 @@
 import { GoogleGenAI } from '@google/genai';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { db } from '../../firebase/config';
+import { doc, getDoc, setDoc, onSnapshot, collection, getDocs } from 'firebase/firestore';
 
-// Initialize the Gemini API using the new official SDK
+// Initialize the Gemini API using the official SDK
 const ai = new GoogleGenAI({ apiKey: import.meta.env.VITE_GEMINI_API_KEY || '' });
+
+// ─── SENTRY AI EVERGREEN ENGINE (AUTO-UPDATE, DISCOVERY & GOVERNANCE) ─────────
+
+export interface DiscoveredGeminiModel {
+  id: string;
+  displayName: string;
+  version: string;
+  description: string;
+}
+
+export interface AISystemSettings {
+  selectionMode: 'auto_latest' | 'manual';
+  preferredModel: string;
+  customMsepDirective: string;
+  injectLiveContext: boolean;
+  discoveredModels?: string[];
+  activeModel?: string;
+  lastVerifiedAt?: string;
+  lastLatencyMs?: number;
+  updatedBy?: string;
+}
+
+export const DEFAULT_MSEP_DIRECTIVE =
+  'Aplique rigorosamente a Metodologia SENAI de Educação Profissional (MSEP 2026), priorizando Situações de Aprendizagem contextualizadas na indústria 4.0, verbos de ação observáveis na 3ª pessoa do singular para critérios de avaliação (Críticos e Desejáveis) e rubricas objetivas de proficiência.';
+
+export const DEFAULT_FALLBACK_CHAIN = [
+  'gemini-2.5-flash',
+  'gemini-flash-latest',
+  'gemini-2.5-pro',
+  'gemini-2.0-flash',
+];
+
+const AI_CACHE_KEY = 'sentry_ai_evergreen_cache_v1';
+const AI_CACHE_TTL_MS = 1000 * 60 * 60 * 4; // 4 hours
+
+let runtimeActiveModel: string = DEFAULT_FALLBACK_CHAIN[0];
+let cachedSettings: AISystemSettings | null = null;
+let cachedDiscoveredModels: DiscoveredGeminiModel[] | null = null;
+let lastDiscoveryTimestamp = 0;
+let cachedInstitutionalContext: string | null = null;
+let lastContextTimestamp = 0;
+const statusListeners = new Set<(model: string) => void>();
+
+function notifyModelChange(newModel: string) {
+  runtimeActiveModel = newModel;
+  statusListeners.forEach(cb => cb(newModel));
+}
+
+export function getActiveRuntimeModel(): string {
+  return runtimeActiveModel;
+}
+
+export function subscribeToActiveModel(callback: (model: string) => void): () => void {
+  statusListeners.add(callback);
+  callback(runtimeActiveModel);
+
+  let unsubFirestore: (() => void) | null = null;
+  try {
+    unsubFirestore = onSnapshot(
+      doc(db, 'system_config', 'ai_settings'),
+      snap => {
+        if (snap.exists()) {
+          const data = snap.data() as AISystemSettings;
+          cachedSettings = data;
+          const target =
+            data.selectionMode === 'manual' && data.preferredModel
+              ? data.preferredModel
+              : data.activeModel || data.preferredModel || runtimeActiveModel;
+          if (target && target !== runtimeActiveModel) {
+            notifyModelChange(target);
+          }
+        }
+      },
+      () => {
+        // Ignore snapshot permission error when logged out
+      }
+    );
+  } catch {
+    // Offline fallback
+  }
+
+  return () => {
+    statusListeners.delete(callback);
+    if (unsubFirestore) unsubFirestore();
+  };
+}
+
+/**
+ * Scores a Gemini model ID so the newest stable generation is ranked first.
+ */
+function scoreGeminiModelId(id: string): number {
+  const clean = id.replace(/^models\//, '').toLowerCase();
+  if (!clean.startsWith('gemini-')) return -1000;
+  if (
+    clean.includes('embedding') ||
+    clean.includes('imagen') ||
+    clean.includes('veo') ||
+    clean.includes('aqa') ||
+    clean.includes('tts') ||
+    clean.includes('audio') ||
+    clean.includes('live') ||
+    clean.includes('robotics') ||
+    clean.includes('computer-use')
+  ) {
+    return -1000;
+  }
+
+  let score = 100;
+  // Extract major.minor version if present (e.g., gemini-3.0, gemini-2.5, gemini-2.0)
+  const verMatch = clean.match(/gemini-(\d+)(?:\.(\d+))?/);
+  if (verMatch) {
+    const major = parseInt(verMatch[1], 10);
+    const minor = verMatch[2] ? parseInt(verMatch[2], 10) : 0;
+    score += major * 100 + minor * 10;
+  } else if (clean.includes('latest')) {
+    score += 245;
+  }
+
+  // Prefer flash for low-latency interactive pedagogical generation, pro second
+  if (clean.includes('flash') && !clean.includes('lite') && !clean.includes('8b')) {
+    score += 15;
+  } else if (clean.includes('pro')) {
+    score += 10;
+  }
+
+  // Prefer stable releases over previews/experimental unless it's a newer major generation
+  if (clean.includes('exp') || clean.includes('preview')) {
+    score -= 8;
+  }
+
+  return score;
+}
+
+/**
+ * Dynamically queries Google's official Models API (v1beta/models) to discover
+ * the latest available Gemini models for the current API key.
+ */
+export async function discoverAvailableGeminiModels(forceRefresh = false): Promise<DiscoveredGeminiModel[]> {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+  const now = Date.now();
+
+  if (!forceRefresh && cachedDiscoveredModels && now - lastDiscoveryTimestamp < AI_CACHE_TTL_MS) {
+    return cachedDiscoveredModels;
+  }
+
+  if (!forceRefresh) {
+    try {
+      const rawCache = localStorage.getItem(AI_CACHE_KEY);
+      if (rawCache) {
+        const parsed = JSON.parse(rawCache);
+        if (parsed?.timestamp && now - parsed.timestamp < AI_CACHE_TTL_MS && Array.isArray(parsed.models)) {
+          cachedDiscoveredModels = parsed.models;
+          lastDiscoveryTimestamp = parsed.timestamp;
+          return parsed.models;
+        }
+      }
+    } catch {
+      // Ignore storage parse error
+    }
+  }
+
+  const defaultCatalog: DiscoveredGeminiModel[] = DEFAULT_FALLBACK_CHAIN.map(id => ({
+    id,
+    displayName: id.toUpperCase(),
+    version: 'Evergreen',
+    description: 'Modelo oficial Google Gemini com suporte multimodal e JSON estruturado.',
+  }));
+
+  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+    cachedDiscoveredModels = defaultCatalog;
+    return defaultCatalog;
+  }
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!response.ok) {
+      cachedDiscoveredModels = defaultCatalog;
+      return defaultCatalog;
+    }
+
+    const data = await response.json();
+    const rawModels: any[] = Array.isArray(data?.models) ? data.models : [];
+
+    const compatible = rawModels
+      .filter(m => {
+        const methods: string[] = Array.isArray(m.supportedGenerationMethods)
+          ? m.supportedGenerationMethods
+          : [];
+        const id = String(m.name || '').replace(/^models\//, '');
+        return methods.includes('generateContent') && scoreGeminiModelId(id) > 0;
+      })
+      .map(m => {
+        const id = String(m.name || '').replace(/^models\//, '');
+        return {
+          id,
+          displayName: String(m.displayName || id),
+          version: String(m.version || 'latest'),
+          description: String(m.description || ''),
+          _score: scoreGeminiModelId(id),
+        };
+      })
+      .sort((a, b) => b._score - a._score)
+      .map(({ _score, ...rest }) => rest);
+
+    const finalModels = compatible.length > 0 ? compatible : defaultCatalog;
+    cachedDiscoveredModels = finalModels;
+    lastDiscoveryTimestamp = now;
+
+    try {
+      localStorage.setItem(
+        AI_CACHE_KEY,
+        JSON.stringify({ timestamp: now, models: finalModels })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+
+    return finalModels;
+  } catch {
+    cachedDiscoveredModels = defaultCatalog;
+    return defaultCatalog;
+  }
+}
+
+/**
+ * Fetches global AI governance settings from Firestore (`system_config/ai_settings`).
+ */
+export async function getAISettings(forceRefresh = false): Promise<AISystemSettings> {
+  if (!forceRefresh && cachedSettings) return cachedSettings;
+
+  const defaults: AISystemSettings = {
+    selectionMode: 'auto_latest',
+    preferredModel: DEFAULT_FALLBACK_CHAIN[0],
+    customMsepDirective: DEFAULT_MSEP_DIRECTIVE,
+    injectLiveContext: true,
+    discoveredModels: DEFAULT_FALLBACK_CHAIN,
+    activeModel: runtimeActiveModel,
+  };
+
+  try {
+    const snap = await getDoc(doc(db, 'system_config', 'ai_settings'));
+    if (snap.exists()) {
+      const data = snap.data() as Partial<AISystemSettings>;
+      cachedSettings = {
+        ...defaults,
+        ...data,
+      };
+      return cachedSettings;
+    }
+  } catch {
+    // Offline or unauthenticated fallback
+  }
+
+  cachedSettings = defaults;
+  return defaults;
+}
+
+/**
+ * Persists global AI governance settings to Firestore (Admin Only).
+ */
+export async function saveAISettings(settings: Partial<AISystemSettings>): Promise<AISystemSettings> {
+  const current = await getAISettings();
+  const merged: AISystemSettings = {
+    ...current,
+    ...settings,
+    lastVerifiedAt: new Date().toISOString(),
+  };
+
+  await setDoc(doc(db, 'system_config', 'ai_settings'), merged, { merge: true });
+  cachedSettings = merged;
+
+  const targetModel =
+    merged.selectionMode === 'manual' && merged.preferredModel
+      ? merged.preferredModel
+      : merged.activeModel || merged.preferredModel;
+  if (targetModel) {
+    notifyModelChange(targetModel);
+  }
+  return merged;
+}
+
+/**
+ * Builds the live institutional & temporal context from Firestore so every AI prompt
+ * operates on the newest academic year, semester, active courses, and Admin MSEP guidelines.
+ */
+async function buildLivePedagogicalContext(): Promise<string> {
+  const now = Date.now();
+  const settings = await getAISettings();
+  if (!settings.injectLiveContext) {
+    return settings.customMsepDirective
+      ? `\n[DIRETRIZ MSEP ATUALIZADA]: ${settings.customMsepDirective}\n`
+      : '';
+  }
+
+  if (cachedInstitutionalContext && now - lastContextTimestamp < 1000 * 60 * 15) {
+    return cachedInstitutionalContext;
+  }
+
+  const today = new Date();
+  const year = today.getFullYear();
+  const semester = today.getMonth() < 6 ? '1º Semestre' : '2º Semestre';
+  const formattedDate = today.toLocaleDateString('pt-BR');
+
+  let activeCoursesSummary = '';
+  try {
+    const plansSnap = await getDocs(collection(db, 'teaching_plans'));
+    const courseNames: string[] = [];
+    plansSnap.forEach(d => {
+      const name = d.data()?.name;
+      if (name && courseNames.length < 8) courseNames.push(name);
+    });
+    if (courseNames.length > 0) {
+      activeCoursesSummary = `Turmas/Cursos Ativos na Unidade: ${courseNames.join(', ')}.`;
+    }
+  } catch {
+    // Ignore if offline
+  }
+
+  cachedInstitutionalContext = `\n[CONTEXTO INSTITUCIONAL VIVO — SENTRY AI EVERGREEN]:
+- Data de Referência: ${formattedDate} | Ano Letivo Vigente: ${year} (${semester})
+- Diretriz Pedagógica Global (MSEP): ${settings.customMsepDirective || DEFAULT_MSEP_DIRECTIVE}
+${activeCoursesSummary ? `- ${activeCoursesSummary}` : ''}\n`;
+  lastContextTimestamp = now;
+
+  return cachedInstitutionalContext;
+}
+
+/**
+ * Resolves the ordered list of Gemini models to try, putting the latest discovered
+ * or Admin-selected model first, followed by the resilient fallback chain.
+ */
+export async function resolveOrderedModelChain(): Promise<string[]> {
+  const [settings, discovered] = await Promise.all([
+    getAISettings(),
+    discoverAvailableGeminiModels(),
+  ]);
+
+  const discoveredIds = discovered.map(m => m.id);
+  const chain: string[] = [];
+
+  if (settings.selectionMode === 'manual' && settings.preferredModel) {
+    chain.push(settings.preferredModel);
+  } else if (discoveredIds.length > 0) {
+    chain.push(discoveredIds[0]);
+  }
+
+  for (const id of discoveredIds) {
+    if (!chain.includes(id)) chain.push(id);
+  }
+  for (const fallback of DEFAULT_FALLBACK_CHAIN) {
+    if (!chain.includes(fallback)) chain.push(fallback);
+  }
+
+  return chain;
+}
+
+/**
+ * Executes a Gemini content generation request using the Evergreen model chain.
+ * Automatically discovers the latest model, injects live MSEP context, and falls back
+ * transparently if a model version is retired or temporarily unavailable.
+ */
+export async function generateWithEvergreenAI(params: {
+  contents: any;
+  systemInstruction?: string;
+  skipLiveContext?: boolean;
+}): Promise<{ text: string; modelUsed: string }> {
+  const [chain, liveContext] = await Promise.all([
+    resolveOrderedModelChain(),
+    params.skipLiveContext ? Promise.resolve('') : buildLivePedagogicalContext(),
+  ]);
+
+  const effectiveSystemInstruction = [params.systemInstruction, liveContext]
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
+
+  let lastError: unknown = null;
+
+  for (const candidateModel of chain) {
+    try {
+      const result = await ai.models.generateContent({
+        model: candidateModel,
+        contents: params.contents,
+        ...(effectiveSystemInstruction
+          ? { config: { systemInstruction: effectiveSystemInstruction } }
+          : {}),
+      });
+
+      if (candidateModel !== runtimeActiveModel) {
+        notifyModelChange(candidateModel);
+      }
+
+      return {
+        text: result.text || '',
+        modelUsed: candidateModel,
+      };
+    } catch (err: any) {
+      lastError = err;
+      const msg = String(err?.message || err || '').toLowerCase();
+      // If API key itself is invalid, stop immediately instead of cycling models
+      if (msg.includes('api key not valid') || msg.includes('api_key_invalid')) {
+        throw err;
+      }
+      console.warn(
+        `Sentry AI Evergreen: Modelo "${candidateModel}" indisponível (${msg}). Alternando automaticamente para o próximo modelo da cadeia...`
+      );
+    }
+  }
+
+  throw lastError || new Error('Nenhum modelo Gemini disponível respondeu à requisição.');
+}
+
+/**
+ * Performs a live catalog sync + health & latency probe from the Admin Dashboard.
+ */
+export async function testAndSyncAIEngine(): Promise<{
+  activeModel: string;
+  discoveredModels: DiscoveredGeminiModel[];
+  latencyMs: number;
+  status: 'online' | 'simulation';
+}> {
+  const start = performance.now();
+  const discovered = await discoverAvailableGeminiModels(true);
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+
+  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+    const latencyMs = Math.round(performance.now() - start);
+    return {
+      activeModel: discovered[0]?.id || DEFAULT_FALLBACK_CHAIN[0],
+      discoveredModels: discovered,
+      latencyMs,
+      status: 'simulation',
+    };
+  }
+
+  const probe = await generateWithEvergreenAI({
+    contents: 'Responda apenas com a palavra OK.',
+    skipLiveContext: true,
+  });
+
+  const latencyMs = Math.round(performance.now() - start);
+  await saveAISettings({
+    activeModel: probe.modelUsed,
+    discoveredModels: discovered.map(d => d.id),
+    lastLatencyMs: latencyMs,
+    lastVerifiedAt: new Date().toISOString(),
+  });
+
+  return {
+    activeModel: probe.modelUsed,
+    discoveredModels: discovered,
+    latencyMs,
+    status: 'online',
+  };
+}
 
 /**
  * Converts a generic File object into a base64 string
@@ -234,16 +693,14 @@ export async function extractDataFromFile(file: File, type: ExtractionType): Pro
     if (isExcel) {
       const csvText = await extractExcelToCsv(file);
       const fullPrompt = `${prompt}\n\nAqui está o conteúdo da planilha em formato CSV:\n${csvText}`;
-      result = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+      result = await generateWithEvergreenAI({
         contents: fullPrompt
       });
     } else if (isText) {
       // Plain text files — send content directly as text
       const textContent = await readTextFile(file);
       const fullPrompt = `${prompt}\n\nAqui está o conteúdo do documento:\n${textContent}`;
-      result = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+      result = await generateWithEvergreenAI({
         contents: fullPrompt
       });
     } else if (isWord) {
@@ -267,15 +724,13 @@ export async function extractDataFromFile(file: File, type: ExtractionType): Pro
       }
       if (!textContent) textContent = await readTextFile(file);
       const fullPrompt = `${prompt}\n\nAqui está o conteúdo extraído do documento Word:\n${textContent}`;
-      result = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+      result = await generateWithEvergreenAI({
         contents: fullPrompt
       });
     } else {
       // For PDFs and other supported formats — send as inline binary
       const filePart = await fileToGenerativePart(file);
-      result = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+      result = await generateWithEvergreenAI({
         contents: [
           { text: prompt },
           filePart
@@ -368,8 +823,7 @@ Retorne ESTRITAMENTE um JSON no seguinte formato (sem qualquer formatação mark
 }`;
 
   try {
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await generateWithEvergreenAI({
       contents: prompt
     });
 
@@ -640,7 +1094,7 @@ Retorne SOMENTE um JSON válido com esta estrutura (sem markdown, sem texto extr
 }`;
 
   try {
-    const result = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
+    const result = await generateWithEvergreenAI({ contents: prompt });
     const responseText = result.text || '';
     let cleanJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
     const jsonMatch = cleanJson.match(/\{[\s\S]*\}/);
@@ -705,8 +1159,7 @@ Devolve ESTRITAMENTE um array JSON de strings contendo exatamente a mesma quanti
         filePart
       ];
     }
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await generateWithEvergreenAI({
       contents: contents,
     });
     const responseText = result.text || '';
@@ -769,8 +1222,7 @@ Escreva uma Situação de Aprendizagem altamente contextualizada, realista e pro
 Seja direto, focado na metodologia por competências. Retorne somente o texto estruturado em português, sem formatação markdown ou JSON.`;
 
   try {
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await generateWithEvergreenAI({
       contents: prompt,
     });
     return result.text || mockFallback;
@@ -853,7 +1305,7 @@ Retorne SOMENTE um JSON válido com esta estrutura (sem markdown, sem tags \`\`\
 ]`;
 
   try {
-    const result = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
+    const result = await generateWithEvergreenAI({ contents: prompt });
     const responseText = result.text || '';
     let cleanJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
     const jsonMatch = cleanJson.match(/\[[\s\S]*\]/);
@@ -921,8 +1373,7 @@ Observação: No campo "studentAnswers", mapeie todas as questões identificadas
 
   try {
     const filePart = await fileToGenerativePart(file);
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await generateWithEvergreenAI({
       contents: [
         { text: prompt },
         filePart
@@ -986,8 +1437,7 @@ Retorne ESTRITAMENTE um JSON no seguinte formato (sem qualquer formatação mark
 }`;
 
   try {
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await generateWithEvergreenAI({
       contents: prompt
     });
 
@@ -1086,8 +1536,7 @@ FORMATO DE SAÍDA OBRIGATÓRIO:
 Assinatura do Docente Responsável: Prof. ${input.professorName}`;
 
   try {
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await generateWithEvergreenAI({
       contents: prompt
     });
     return result.text || mockFallback;
@@ -1204,10 +1653,9 @@ Use essas informações de contexto pedagógico para guiar sua conversa com o pr
   ];
 
   try {
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await generateWithEvergreenAI({
       contents: geminiContents,
-      config: { systemInstruction }
+      systemInstruction
     });
     return result.text || "Desculpe, não consegui processar a resposta.";
   } catch (error) {
@@ -1454,8 +1902,7 @@ Assinatura do Docente Responsável: Prof. Wellington`;
   }
 
   try {
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await generateWithEvergreenAI({
       contents: prompt
     });
     

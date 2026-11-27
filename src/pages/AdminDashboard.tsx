@@ -11,6 +11,7 @@ import {
 import { SUPER_ADMIN_EMAIL } from '../firebase/config';
 import UserForm from '../components/Admin/UserForm';
 import { UserTable } from '../components/Admin/UserTable';
+import { AIGovernanceCard } from '../components/Admin/AIGovernanceCard';
 import { showToast } from '../components/ui/Toast';
 import {
   MessageCircle,
@@ -146,6 +147,9 @@ export default function AdminDashboard() {
           </div>
         </div>
       </section>
+
+      {/* Governança e Atualização Contínua da Sentry AI (Evergreen) */}
+      <AIGovernanceCard />
 
       {/* Formulário para cadastro direto de Docente */}
       <UserForm onSuccess={refreshUsers} />

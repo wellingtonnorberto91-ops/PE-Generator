@@ -31,6 +31,12 @@ service cloud.firestore {
       return isSoleAdmin() || (isApprovedUser() && userDoc().canEdit == true);
     }
 
+    // Governança Global do Sistema e da IA (Leitura para autenticados, escrita exclusiva do Admin Único)
+    match /system_config/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isSoleAdmin();
+    }
+
     // Coleção de Usuários e Pré-Cadastros
     match /users/{uid} {
       allow read: if isSoleAdmin() || (isAuthenticated() && request.auth.uid == uid);

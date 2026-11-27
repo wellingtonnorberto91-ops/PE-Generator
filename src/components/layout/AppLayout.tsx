@@ -3,6 +3,7 @@ import { Outlet, useNavigate, NavLink, useLocation } from 'react-router-dom';
 import { auth, SUPER_ADMIN_EMAIL } from '../../firebase/config';
 import { signOut } from 'firebase/auth';
 import { useAuthAccess } from '../../hooks/useAdmin';
+import { subscribeToActiveModel, discoverAvailableGeminiModels } from '../../features/ai-core/gemini';
 
 export function AppLayout() {
   const navigate = useNavigate();
@@ -11,6 +12,13 @@ export function AppLayout() {
   const [isEvaluationOpen, setIsEvaluationOpen] = useState(location.pathname.startsWith('/evaluation'));
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [activeAiModel, setActiveAiModel] = useState('gemini-2.5-flash');
+
+  useEffect(() => {
+    const unsub = subscribeToActiveModel(setActiveAiModel);
+    discoverAvailableGeminiModels(false).catch(() => {});
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -202,14 +210,26 @@ export function AppLayout() {
           </div>
         </div>
 
-        {/* Footer Sincronizado */}
-        <div className="p-space-sm border-t border-outline-variant/30 bg-surface-container-low">
+        {/* Footer Sincronizado + Motor Sentry AI Evergreen */}
+        <div className="p-space-sm border-t border-outline-variant/30 bg-surface-container-low space-y-1">
           <div className="flex items-center justify-between px-space-sm py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/40">
             <div className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               <span className="font-label-sm text-on-surface">Sincronizado</span>
             </div>
             <span className="font-label-sm text-secondary">v4.8 • MSEP</span>
+          </div>
+          <div
+            className="flex items-center justify-between px-space-sm py-1 rounded-lg bg-primary-fixed/40 text-primary"
+            title="Motor de Inteligência Artificial Evergreen ativo (auto-atualizável)"
+          >
+            <span className="font-label-sm flex items-center gap-1 text-[10px]">
+              <span className="material-symbols-outlined text-[0.8rem]">auto_awesome</span>
+              Sentry AI
+            </span>
+            <span className="font-mono font-bold text-[10px] truncate max-w-[125px]">
+              {activeAiModel}
+            </span>
           </div>
         </div>
       </aside>
