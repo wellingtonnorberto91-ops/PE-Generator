@@ -324,33 +324,48 @@ export function Calendars() {
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-white">Calendário Escolar e Feriados</h1>
-          <p className="text-slate-400 mt-1">Configure o calendário da unidade letiva, visualize as observações e agende feriados/recessos.</p>
+    <div className="space-y-space-lg animate-in fade-in duration-300">
+      {/* Executive Header — Google Stitch Pattern */}
+      <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
+        <div className="flex flex-col gap-space-xs">
+          <div className="flex items-center gap-space-sm">
+            <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
+              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              Calendário Letivo Institucional
+            </span>
+            <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              {holidays.length} Feriado(s) • {notes.length} Observação(ões)
+            </span>
+          </div>
+          <h1 className="font-headline-lg text-on-surface tracking-tight">
+            Calendário Escolar &amp; Feriados
+          </h1>
+          <p className="font-body-md text-secondary max-w-2xl">
+            Configure o calendário da unidade letiva, visualize as observações pedagógicas e agende feriados ou recessos integrados ao motor logístico.
+          </p>
         </div>
 
         {/* View mode selectors */}
-        <div className="flex bg-industrial-800 p-1 rounded-lg border border-industrial-700 self-start md:self-auto">
+        <div className="flex bg-surface-container-low p-1 rounded-lg self-start lg:self-auto">
           {(['week', 'month', 'semester'] as const).map((mode) => (
             <button
               key={mode}
               onClick={() => setViewMode(mode)}
-              className={`px-4 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer uppercase ${
+              className={`px-4 py-2 font-label-md rounded-lg transition-all cursor-pointer ${
                 viewMode === mode
-                  ? 'bg-industrial-700 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-inverse-surface text-inverse-on-surface shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               {mode === 'week' ? 'Semana' : mode === 'month' ? 'Mês' : 'Semestre'}
             </button>
           ))}
         </div>
-      </div>
+      </section>
 
       {/* Main Calendar Card */}
-      <div className="bg-industrial-800 border border-industrial-700 rounded-xl p-6 shadow-xl space-y-6">
+      <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm space-y-6">
         
         {/* Navigation Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-industrial-700">

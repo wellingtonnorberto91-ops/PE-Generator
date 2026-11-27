@@ -1,71 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Outlet, useNavigate, NavLink, useLocation } from 'react-router-dom';
-import {
-  LayoutDashboard,
-  Calendar,
-  Users,
-  FileSignature,
-  Library,
-  Clock,
-  LogOut,
-  Award,
-  ChevronDown,
-  ChevronRight,
-  ShieldCheck,
-  Lock,
-  Unlock,
-  Sun,
-  Moon,
-  Menu,
-  X,
-  Sparkles,
-} from 'lucide-react';
 import { auth, SUPER_ADMIN_EMAIL } from '../../firebase/config';
 import { signOut } from 'firebase/auth';
 import { useAuthAccess } from '../../hooks/useAdmin';
-
-const ROUTE_META: Record<string, { title: string; subtitle: string; tag: string }> = {
-  '/': {
-    title: 'Cockpit de Inteligência Pedagógica',
-    subtitle: 'Monitoramento em tempo real de aproveitamento, assiduidade e matriz de risco',
-    tag: 'ANALYTICS MSEP',
-  },
-  '/classes': {
-    title: 'Gestão de Turmas & Dossiê Digital',
-    subtitle: 'Importação inteligente de matrizes curriculares e motor logístico de datas',
-    tag: 'LOGÍSTICA ESCOLAR',
-  },
-  '/units': {
-    title: 'Unidades Curriculares & Competências',
-    subtitle: 'Mapeamento de capacidades técnicas, socioemocionais e conhecimentos por módulo',
-    tag: 'MATRIZ CURRICULAR',
-  },
-  '/calendars': {
-    title: 'Calendário Acadêmico & Dias Não-Letivos',
-    subtitle: 'Configuração de feriados, recessos e eventos institucionais',
-    tag: 'CALENDÁRIO OFICIAL',
-  },
-  '/schedules': {
-    title: 'Cronograma Gantt & Chamada Inteligente',
-    subtitle: 'Linha do tempo didática MSEP e diário de frequência com QR Code dinâmico',
-    tag: 'EXECUÇÃO DE AULAS',
-  },
-  '/teaching-plans': {
-    title: 'Planos de Ensino por Competências',
-    subtitle: 'Estruturação assistida por IA, edição inline e exportação oficial SENAI',
-    tag: 'PLANEJAMENTO DOCENTE',
-  },
-  '/evaluation': {
-    title: 'Central de Avaliações & Rubricas',
-    subtitle: 'Desafios práticos, lançamento de conceitos (D / S / NS) e correção por Scanner IA',
-    tag: 'AVALIAÇÃO FORMATIVA',
-  },
-  '/admin': {
-    title: 'Governança & Administração Única',
-    subtitle: 'Controle exclusivo de pré-cadastros, autorizações de edição e avisos multiplataforma',
-    tag: 'SEGURANÇA & ACESSO',
-  },
-};
 
 export function AppLayout() {
   const navigate = useNavigate();
@@ -73,24 +10,13 @@ export function AppLayout() {
   const { isAdmin, profile, canEdit, email } = useAuthAccess();
   const [isEvaluationOpen, setIsEvaluationOpen] = useState(location.pathname.startsWith('/evaluation'));
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-
-  // Tema Padrão: CLARO (Branco com contrastes em Preto, Vermelho e Dourado)
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem('pe_theme_v3') === 'dark';
-  });
+  const [searchTerm, setSearchTerm] = useState('');
 
   useEffect(() => {
     const root = document.documentElement;
+    root.classList.remove('theme-dark');
     root.classList.remove('theme-light');
-    if (isDarkMode) {
-      root.classList.add('theme-dark');
-      localStorage.setItem('pe_theme_v3', 'dark');
-    } else {
-      root.classList.remove('theme-dark');
-      localStorage.setItem('pe_theme_v3', 'light');
-    }
-  }, [isDarkMode]);
+  }, []);
 
   useEffect(() => {
     if (location.pathname.startsWith('/evaluation')) {
@@ -120,329 +46,266 @@ export function AppLayout() {
     }
   };
 
-  const currentMeta =
-    ROUTE_META[location.pathname] ||
-    (location.pathname.includes('/teaching-plan')
-      ? {
-          title: 'Editor de Plano de Ensino MSEP',
-          subtitle: 'Personalização inline de estratégias didáticas, critérios e exportação Excel/PDF',
-          tag: 'EDITOR ASSISTIDO POR IA',
-        }
-      : location.pathname.includes('/classes/edit')
-      ? {
-          title: 'Configuração Avançada da Turma',
-          subtitle: 'Ajuste de módulos, precedência pedagógica e cronograma de exceções',
-          tag: 'ENGENHARIA CURRICULAR',
-        }
-      : ROUTE_META['/']);
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchTerm.trim()) return;
+    const term = searchTerm.toLowerCase();
+    if (term.includes('turma') || term.includes('aluno')) navigate('/classes');
+    else if (term.includes('plano')) navigate('/teaching-plans');
+    else if (term.includes('cronograma') || term.includes('chamada')) navigate('/schedules');
+    else if (term.includes('avalia') || term.includes('nota')) navigate('/evaluation');
+    else if (term.includes('unidade') || term.includes('uc')) navigate('/units');
+    else if (term.includes('admin') && isAdmin) navigate('/admin');
+  };
 
   const navItemClass = ({ isActive }: { isActive: boolean }) =>
-    `group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all duration-200 ${
+    `flex items-center gap-space-sm px-space-sm py-2 rounded-lg transition-all ${
       isActive
-        ? 'editorial-dark-card bg-zinc-950 text-white font-bold border border-amber-500/40 shadow-md'
-        : 'hover:bg-industrial-950 text-slate-300 hover:text-white border border-transparent'
+        ? 'bg-primary-container text-on-primary-container font-semibold shadow-sm'
+        : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
     }`;
 
-  const initials = (profile?.name || email || 'WN').slice(0, 2).toUpperCase();
+  const displayName = profile?.name || (isAdmin ? 'Wellington Norberto' : (email ? email.split('@')[0] : 'Docente'));
+  const roleSubtitle = isAdmin
+    ? 'Diretoria Geral • Admin Único'
+    : canEdit
+    ? 'Docente • Edição Autorizada'
+    : 'Docente • Modo Leitura/Criação';
 
   return (
-    <div className="flex h-screen bg-industrial-900 text-slate-200 print:bg-white print:text-black print:h-auto overflow-hidden">
+    <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
       {/* Mobile Backdrop */}
       {isMobileMenuOpen && (
         <div
           onClick={() => setIsMobileMenuOpen(false)}
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-30 lg:hidden print:hidden"
+          className="fixed inset-0 bg-black/40 z-40 lg:hidden print:hidden"
         />
       )}
 
-      {/* Sidebar Clean Editorial (Branco + Cabeçalho Preto/Vermelho/Dourado) */}
+      {/* SIDEBAR GOOGLE STITCH */}
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-72 bg-industrial-850 border-r border-industrial-750 flex flex-col transition-transform duration-300 shadow-xl lg:shadow-none print:hidden ${
+        className={`fixed left-0 top-0 h-full w-64 bg-surface-container-lowest border-r border-outline-variant/30 z-50 flex flex-col justify-between select-none transition-transform duration-300 print:hidden ${
           isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        {/* Brand Header em Preto Absoluto com filete Dourado e selo Vermelho */}
-        <div className="editorial-dark-card bg-zinc-950 p-5 border-b-2 border-amber-500 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-red-600 border border-amber-400/60 flex items-center justify-center text-white font-extrabold text-sm shadow-lg tracking-tighter">
-              PE
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h1 className="text-base font-extrabold text-white tracking-tight">
-                  PE <span className="text-amber-400">GENERATOR</span>
-                </h1>
-                <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40">
-                  PRO
+        <div className="flex flex-col overflow-y-auto">
+          {/* Brand Header */}
+          <div className="h-16 px-space-md flex items-center justify-between border-b border-outline-variant/20 bg-surface-container-lowest shrink-0">
+            <div className="flex items-center gap-space-sm">
+              <div className="w-8 h-8 rounded-lg bg-primary-container text-on-primary flex items-center justify-center font-extrabold text-xs shadow-xs">
+                PE
+              </div>
+              <div className="flex flex-col">
+                <span className="font-headline-sm text-[1.15rem] leading-none text-on-surface tracking-tight font-bold">
+                  PE<span className="text-primary">Generator</span>
+                </span>
+                <span className="font-label-sm text-secondary tracking-wider uppercase text-[0.625rem] mt-0.5">
+                  Liderança Educacional
                 </span>
               </div>
-              <p className="text-[10px] text-zinc-400 font-mono uppercase tracking-widest mt-0.5">
-                SENAI • Edição MSEP
-              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(false)}
+              className="lg:hidden p-1 text-secondary hover:text-on-surface"
+            >
+              <span className="material-symbols-outlined text-[1.25rem]">close</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsMobileMenuOpen(false)}
-            className="lg:hidden p-1.5 text-zinc-400 hover:text-white rounded-lg"
-          >
-            <X size={18} />
-          </button>
+
+          {/* Navigation Menu */}
+          <div className="px-space-sm py-space-sm">
+            <nav className="flex flex-col gap-1">
+              <NavLink to="/" className={navItemClass} end>
+                <span className="material-symbols-outlined text-[1.25rem]">dashboard</span>
+                <span className="font-label-md truncate">Visão Geral / Painel</span>
+              </NavLink>
+
+              <NavLink to="/classes" className={navItemClass}>
+                <span className="material-symbols-outlined text-[1.25rem]">badge</span>
+                <span className="font-label-md truncate">Turmas &amp; Matrículas</span>
+              </NavLink>
+
+              <NavLink to="/units" className={navItemClass}>
+                <span className="material-symbols-outlined text-[1.25rem]">account_tree</span>
+                <span className="font-label-md truncate">Unidades Curriculares</span>
+              </NavLink>
+
+              <NavLink to="/teaching-plans" className={navItemClass}>
+                <span className="material-symbols-outlined text-[1.25rem]">menu_book</span>
+                <span className="font-label-md truncate">Planos de Ensino</span>
+              </NavLink>
+
+              <NavLink to="/schedules" className={navItemClass}>
+                <span className="material-symbols-outlined text-[1.25rem]">event_note</span>
+                <span className="font-label-md truncate">Cronogramas &amp; Diário</span>
+              </NavLink>
+
+              <NavLink to="/calendars" className={navItemClass}>
+                <span className="material-symbols-outlined text-[1.25rem]">calendar_month</span>
+                <span className="font-label-md truncate">Calendário Escolar</span>
+              </NavLink>
+
+              {/* Desempenho & Avaliações Accordion */}
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setIsEvaluationOpen(!isEvaluationOpen)}
+                  className={`w-full flex items-center justify-between px-space-sm py-2 rounded-lg transition-all cursor-pointer ${
+                    location.pathname.startsWith('/evaluation')
+                      ? 'bg-primary-container text-on-primary-container font-semibold shadow-sm'
+                      : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
+                  }`}
+                >
+                  <div className="flex items-center gap-space-sm min-w-0">
+                    <span className="material-symbols-outlined text-[1.25rem]">analytics</span>
+                    <span className="font-label-md truncate">Desempenho &amp; Avaliações</span>
+                  </div>
+                  <span className="material-symbols-outlined text-[1rem]">
+                    {isEvaluationOpen ? 'expand_less' : 'expand_more'}
+                  </span>
+                </button>
+
+                {isEvaluationOpen && (
+                  <div className="pl-7 pr-1 py-1 space-y-1 border-l border-outline-variant/40 ml-4">
+                    {[
+                      { tab: 'atividades', label: 'Desafios Práticos' },
+                      { tab: 'lancamentos', label: 'Grade de Notas' },
+                      { tab: 'kpis', label: 'KPIs de Turma' },
+                      { tab: 'plano', label: 'Matriz Pedagógica' },
+                      { tab: 'scanner', label: 'Scanner IA' },
+                    ].map(sub => (
+                      <NavLink
+                        key={sub.tab}
+                        to={`/evaluation?tab=${sub.tab}`}
+                        className={`block px-2.5 py-1.5 rounded-md text-xs transition-colors ${
+                          isSubTabActive(sub.tab)
+                            ? 'bg-primary-fixed text-primary font-bold'
+                            : 'text-secondary hover:bg-surface-container hover:text-on-surface'
+                        }`}
+                      >
+                        {sub.label}
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Exclusivo Administrador Único */}
+              {isAdmin && (
+                <NavLink to="/admin" className={navItemClass}>
+                  <span className="material-symbols-outlined text-[1.25rem]">shield</span>
+                  <span className="font-label-md truncate">Configurações &amp; Admin</span>
+                </NavLink>
+              )}
+            </nav>
+          </div>
         </div>
 
-        {/* Navigation Groups */}
-        <nav className="flex-1 px-3.5 py-4 space-y-5 overflow-y-auto">
-          {/* Grupo 1: Inteligência & Turmas */}
-          <div className="space-y-1">
-            <p className="px-3 text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500 mb-2">
-              Gestão & Inteligência
-            </p>
-            <NavLink to="/" className={navItemClass} end>
-              {({ isActive }) => (
-                <>
-                  {isActive && <span className="absolute left-0 w-1.5 h-5 bg-red-600 rounded-r-full" />}
-                  <LayoutDashboard size={18} className={isActive ? 'text-amber-400' : 'text-slate-400 group-hover:text-primary transition-colors'} />
-                  <span className="text-xs">Dashboard Analítico</span>
-                </>
-              )}
-            </NavLink>
-
-            <NavLink to="/classes" className={navItemClass}>
-              {({ isActive }) => (
-                <>
-                  {isActive && <span className="absolute left-0 w-1.5 h-5 bg-red-600 rounded-r-full" />}
-                  <Users size={18} className={isActive ? 'text-amber-400' : 'text-slate-400 group-hover:text-primary transition-colors'} />
-                  <span className="text-xs">Turmas & Dossiê</span>
-                </>
-              )}
-            </NavLink>
-
-            <NavLink to="/units" className={navItemClass}>
-              {({ isActive }) => (
-                <>
-                  {isActive && <span className="absolute left-0 w-1.5 h-5 bg-red-600 rounded-r-full" />}
-                  <Library size={18} className={isActive ? 'text-amber-400' : 'text-slate-400 group-hover:text-primary transition-colors'} />
-                  <span className="text-xs">Unidades Curriculares</span>
-                </>
-              )}
-            </NavLink>
-          </div>
-
-          {/* Grupo 2: Planejamento & Tempo */}
-          <div className="space-y-1">
-            <p className="px-3 text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500 mb-2">
-              Planejamento & Tempo
-            </p>
-            <NavLink to="/teaching-plans" className={navItemClass}>
-              {({ isActive }) => (
-                <>
-                  {isActive && <span className="absolute left-0 w-1.5 h-5 bg-red-600 rounded-r-full" />}
-                  <FileSignature size={18} className={isActive ? 'text-amber-400' : 'text-slate-400 group-hover:text-primary transition-colors'} />
-                  <span className="text-xs">Planos de Ensino</span>
-                </>
-              )}
-            </NavLink>
-
-            <NavLink to="/schedules" className={navItemClass}>
-              {({ isActive }) => (
-                <>
-                  {isActive && <span className="absolute left-0 w-1.5 h-5 bg-red-600 rounded-r-full" />}
-                  <Clock size={18} className={isActive ? 'text-amber-400' : 'text-slate-400 group-hover:text-primary transition-colors'} />
-                  <span className="text-xs">Cronogramas & Chamada</span>
-                </>
-              )}
-            </NavLink>
-
-            <NavLink to="/calendars" className={navItemClass}>
-              {({ isActive }) => (
-                <>
-                  {isActive && <span className="absolute left-0 w-1.5 h-5 bg-red-600 rounded-r-full" />}
-                  <Calendar size={18} className={isActive ? 'text-amber-400' : 'text-slate-400 group-hover:text-primary transition-colors'} />
-                  <span className="text-xs">Calendário Escolar</span>
-                </>
-              )}
-            </NavLink>
-          </div>
-
-          {/* Grupo 3: Avaliação por Competências */}
-          <div className="space-y-1">
-            <p className="px-3 text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500 mb-2">
-              Avaliação MSEP
-            </p>
-            <button
-              onClick={() => setIsEvaluationOpen(!isEvaluationOpen)}
-              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all cursor-pointer border ${
-                location.pathname.startsWith('/evaluation')
-                  ? 'editorial-dark-card bg-zinc-950 text-white font-bold border-amber-500/40 shadow-md'
-                  : 'hover:bg-industrial-950 text-slate-300 border-transparent'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <Award size={18} className={location.pathname.startsWith('/evaluation') ? 'text-amber-400' : 'text-slate-400'} />
-                <span className="text-xs">Atividades & Rubricas</span>
-              </div>
-              {isEvaluationOpen ? <ChevronDown size={14} className="text-slate-400" /> : <ChevronRight size={14} className="text-slate-400" />}
-            </button>
-
-            {isEvaluationOpen && (
-              <div className="pl-4 space-y-1 mt-1.5 border-l-2 border-amber-500/40 ml-5">
-                {[
-                  { tab: 'atividades', label: 'Desafios Práticos' },
-                  { tab: 'lancamentos', label: 'Grade de Notas' },
-                  { tab: 'kpis', label: 'KPIs da Turma' },
-                  { tab: 'plano', label: 'Matriz Pedagógica' },
-                  { tab: 'scanner', label: 'Scanner de Provas IA' },
-                ].map(item => (
-                  <NavLink
-                    key={item.tab}
-                    to={`/evaluation?tab=${item.tab}`}
-                    className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs transition-all ${
-                      isSubTabActive(item.tab)
-                        ? 'bg-red-600/10 text-primary font-bold border border-red-600/20'
-                        : 'hover:bg-industrial-950 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isSubTabActive(item.tab) ? 'bg-red-600' : 'bg-amber-500'}`} />
-                    {item.label}
-                  </NavLink>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Grupo 4: Governança (Exclusivo Admin Único) */}
-          {isAdmin && (
-            <div className="pt-3 border-t border-industrial-750 space-y-1">
-              <p className="px-3 text-[10px] font-mono font-bold uppercase tracking-widest text-amber-600 mb-2">
-                Governança Exclusiva
-              </p>
-              <NavLink to="/admin" className={navItemClass}>
-                {({ isActive }) => (
-                  <>
-                    {isActive && <span className="absolute left-0 w-1.5 h-5 bg-amber-400 rounded-r-full" />}
-                    <ShieldCheck size={18} className={isActive ? 'text-amber-400' : 'text-red-600'} />
-                    <span className="font-bold text-xs">Painel Admin Único</span>
-                  </>
-                )}
-              </NavLink>
+        {/* Footer Sincronizado */}
+        <div className="p-space-sm border-t border-outline-variant/30 bg-surface-container-low">
+          <div className="flex items-center justify-between px-space-sm py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/40">
+            <div className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span className="font-label-sm text-on-surface">Sincronizado</span>
             </div>
-          )}
-        </nav>
-
-        {/* Sidebar Footer Card em Preto, Vermelho e Dourado */}
-        <div className="p-3.5 border-t border-industrial-750 bg-industrial-950">
-          <div className="editorial-dark-card bg-zinc-950 border border-amber-500/30 rounded-xl p-3 space-y-2 shadow-md">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-red-600 border border-amber-400/50 flex items-center justify-center text-white font-extrabold text-xs shrink-0">
-                {initials}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-white truncate">
-                  {profile?.name || (isAdmin ? 'Wellington Norberto' : 'Docente SENAI')}
-                </p>
-                <p className="text-[10px] font-mono text-amber-400/90 truncate" title={email || SUPER_ADMIN_EMAIL}>
-                  {email || SUPER_ADMIN_EMAIL}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 pt-1.5 border-t border-zinc-800">
-              <span className="flex items-center gap-1 text-amber-400 font-semibold">
-                <Sparkles size={11} /> Sentry AI
-              </span>
-              <span className="text-zinc-300">Edition 2.5</span>
-            </div>
+            <span className="font-label-sm text-secondary">v4.8 • MSEP</span>
           </div>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto flex flex-col print:overflow-visible print:bg-white">
-        {/* Filete Superior Estilizado (Preto -> Vermelho -> Dourado) */}
-        <div className="h-1 w-full bg-gradient-to-r from-zinc-950 via-red-600 to-amber-500 shrink-0 print:hidden" />
-
-        {/* Top Contextual Header */}
-        <header className="min-h-18 border-b border-industrial-750 flex items-center justify-between px-4 sm:px-8 py-3.5 bg-industrial-850/95 backdrop-blur-md sticky top-0 z-20 shadow-xs print:hidden">
-          <div className="flex items-center gap-3">
+      {/* MAIN SHELL */}
+      <div className="lg:pl-64 flex flex-col min-h-screen">
+        {/* TOP HEADER GOOGLE STITCH */}
+        <header className="fixed top-0 left-0 lg:left-64 right-0 h-16 bg-surface-container-lowest/95 backdrop-blur-md border-b border-outline-variant/30 z-40 px-4 sm:px-gutter flex items-center justify-between shadow-[0_1px_4px_rgba(0,0,0,0.03)] print:hidden">
+          <div className="flex items-center gap-3 flex-1 max-w-lg">
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-xl bg-industrial-800 border border-industrial-700 text-slate-300 hover:text-white"
+              className="lg:hidden p-2 rounded-lg text-on-surface-variant hover:bg-surface-container"
             >
-              <Menu size={18} />
+              <span className="material-symbols-outlined text-[1.25rem]">menu</span>
             </button>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="editorial-dark-card bg-zinc-950 text-amber-400 border border-amber-500/40 text-[9px] font-mono font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-md">
-                  {currentMeta.tag}
-                </span>
-                {isAdmin ? (
-                  <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-red-600 text-white font-mono shadow-xs">
-                    <ShieldCheck size={11} /> ADMIN ÚNICO
-                  </span>
-                ) : (
-                  <span
-                    className={`hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-bold border font-mono ${
-                      canEdit
-                        ? 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30'
-                        : 'bg-amber-500/15 text-amber-700 border-amber-500/30'
-                    }`}
-                  >
-                    {canEdit ? (
-                      <>
-                        <Unlock size={11} /> EDIÇÃO AUTORIZADA
-                      </>
-                    ) : (
-                      <>
-                        <Lock size={11} /> MODO LEITURA / CRIAÇÃO
-                      </>
-                    )}
-                  </span>
-                )}
-              </div>
-              <h2 className="text-base sm:text-xl font-extrabold text-white tracking-tight mt-1">
-                {currentMeta.title}
-              </h2>
-            </div>
+            <form onSubmit={handleSearchSubmit} className="relative w-full">
+              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[1.125rem]">
+                search
+              </span>
+              <input
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+                className="w-full h-10 pl-10 pr-space-md bg-surface-container-low border border-outline-variant/40 rounded-lg font-body-sm text-on-surface placeholder:text-secondary focus:outline-none focus:border-on-surface transition-colors"
+                placeholder="Buscar alunos, turmas, diários, planos de ensino..."
+                type="text"
+              />
+            </form>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {/* Botão de Alternância Tema Claro Editorial (Padrão) / Tema Escuro */}
-            <button
-              type="button"
-              onClick={() => setIsDarkMode(prev => !prev)}
-              className="px-3.5 py-2 rounded-xl bg-industrial-950 hover:bg-industrial-750 border border-industrial-700 text-xs font-bold text-slate-200 flex items-center gap-2 transition-all cursor-pointer shadow-xs"
-              title="Alternar entre Tema Claro Editorial (Branco/Preto/Vermelho/Dourado) e Modo Noturno"
-            >
-              {isDarkMode ? (
-                <>
-                  <Sun size={15} className="text-amber-400" />
-                  <span className="hidden sm:inline">Tema Claro Editorial</span>
-                </>
-              ) : (
-                <>
-                  <Moon size={15} className="text-red-600" />
-                  <span className="hidden sm:inline">Modo Noturno</span>
-                </>
-              )}
-            </button>
+          <div className="flex items-center gap-3 sm:gap-space-md">
+            <div className="hidden xl:flex items-center gap-1.5 px-space-sm py-1.5 bg-surface-container rounded-lg border border-outline-variant/30 text-on-surface">
+              <span className="material-symbols-outlined text-secondary text-[1.125rem]">calendar_today</span>
+              <span className="font-label-sm font-semibold">Ano Letivo 2026 • Semestre Vigente</span>
+              <span className="material-symbols-outlined text-secondary text-[1rem]">expand_more</span>
+            </div>
 
             <button
               type="button"
-              onClick={handleLogout}
-              className="editorial-dark-card px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-red-600 text-white border border-zinc-800 transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer shadow-xs"
-              title="Sair do sistema"
+              onClick={() => navigate(isAdmin ? '/admin' : '/schedules')}
+              className="relative p-2 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
+              title={isAdmin ? 'Verificar aprovações e alertas' : 'Verificar cronograma e chamadas'}
             >
-              <LogOut size={14} />
-              <span className="hidden sm:inline">Sair</span>
+              <span className="material-symbols-outlined text-[1.25rem]">notifications</span>
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-primary rounded-full ring-2 ring-surface-container-lowest"></span>
             </button>
+
+            <div className="h-8 w-px bg-outline-variant/30"></div>
+
+            <div className="flex items-center gap-space-sm pl-space-xs">
+              <div className="w-8 h-8 rounded-full bg-primary-fixed text-primary font-bold text-xs flex items-center justify-center ring-1 ring-outline-variant/40 shrink-0">
+                {displayName.slice(0, 2).toUpperCase()}
+              </div>
+              <div className="hidden sm:flex flex-col text-left">
+                <span className="font-label-md leading-none text-on-surface font-semibold">
+                  {displayName}
+                </span>
+                <span className="font-body-sm text-secondary text-[0.6875rem] leading-none mt-1">
+                  {roleSubtitle}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="ml-1 p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors cursor-pointer"
+                title="Sair do sistema"
+              >
+                <span className="material-symbols-outlined text-[1.15rem]">logout</span>
+              </button>
+            </div>
           </div>
         </header>
 
-        {/* Page Container */}
-        <div className="p-4 sm:p-8 flex-1 max-w-[1600px] w-full mx-auto print:p-0">
+        {/* MAIN PAGE CONTENT */}
+        <main className="flex-1 pt-20 bg-surface px-4 sm:px-gutter py-space-md w-full print:pt-0 print:px-0">
           <Outlet />
-        </div>
-      </main>
+        </main>
+
+        {/* FOOTER GOOGLE STITCH */}
+        <footer className="w-full bg-surface-container-low border-t border-outline-variant/30 px-4 sm:px-gutter py-space-sm flex flex-col sm:flex-row items-center justify-between gap-2 text-secondary print:hidden">
+          <div className="flex items-center gap-space-xs flex-wrap justify-center">
+            <span className="font-label-sm font-semibold text-on-surface">
+              PE Generator • Educação Profissional por Competências
+            </span>
+            <span className="text-xs text-outline">•</span>
+            <span className="font-body-sm">Admin Único: {SUPER_ADMIN_EMAIL}</span>
+          </div>
+          <div className="flex items-center gap-space-md">
+            <span className="font-body-sm hidden md:inline">Sincronização Firestore em tempo real</span>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              <span className="font-label-sm text-on-surface">Servidores Operacionais</span>
+            </div>
+          </div>
+        </footer>
+      </div>
     </div>
   );
 }

@@ -13,10 +13,6 @@ import UserForm from '../components/Admin/UserForm';
 import { UserTable } from '../components/Admin/UserTable';
 import { showToast } from '../components/ui/Toast';
 import {
-  ShieldCheck,
-  Clock,
-  Users,
-  Unlock,
   MessageCircle,
   MessageSquare,
   Mail,
@@ -104,45 +100,52 @@ export default function AdminDashboard() {
   const editAuthorizedCount = users.filter(u => u.canEdit).length;
 
   return (
-    <div className="admin-dashboard space-y-6 text-white">
-      {/* Banner do Administrador Único */}
-      <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="text-primary" size={26} />
-            <h1 className="text-2xl font-bold text-white tracking-wide">
-              Painel de Administrador Único
-            </h1>
+    <div className="admin-dashboard space-y-space-lg">
+      {/* Executive Header — Google Stitch Pattern */}
+      <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
+        <div className="flex flex-col gap-space-xs">
+          <div className="flex items-center gap-space-sm">
+            <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
+              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              Configurações &amp; Auditoria
+            </span>
+            <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              Administrador Único ({SUPER_ADMIN_EMAIL})
+            </span>
           </div>
-          <p className="text-xs text-slate-400 mt-1">
+          <h1 className="font-headline-lg text-on-surface tracking-tight">
+            Painel de Governança &amp; Administrador Único
+          </h1>
+          <p className="font-body-md text-secondary max-w-2xl">
             Controle central exclusivo de <strong className="text-primary font-mono">{SUPER_ADMIN_EMAIL}</strong>. Gerencie aprovações de pré-cadastro, permissões de edição e notificações multiplataforma.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-3">
-          <div className="bg-industrial-900 border border-amber-500/30 px-4 py-2.5 rounded-xl flex items-center gap-2.5">
-            <Clock size={18} className="text-amber-400" />
+        <div className="grid grid-cols-3 gap-space-sm">
+          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-2.5">
+            <span className="material-symbols-outlined text-tertiary">schedule</span>
             <div>
-              <p className="text-[10px] uppercase font-bold text-slate-400">Pré-Cadastros Pendentes</p>
-              <p className="text-lg font-extrabold text-amber-400 font-mono">{pendingCount}</p>
+              <p className="font-label-sm uppercase text-secondary">Pendentes</p>
+              <p className="font-headline-sm text-tertiary">{pendingCount}</p>
             </div>
           </div>
-          <div className="bg-industrial-900 border border-emerald-500/30 px-4 py-2.5 rounded-xl flex items-center gap-2.5">
-            <Users size={18} className="text-emerald-400" />
+          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-2.5">
+            <span className="material-symbols-outlined text-emerald-700">verified_user</span>
             <div>
-              <p className="text-[10px] uppercase font-bold text-slate-400">Usuários Aprovados</p>
-              <p className="text-lg font-extrabold text-emerald-400 font-mono">{approvedCount}</p>
+              <p className="font-label-sm uppercase text-secondary">Aprovados</p>
+              <p className="font-headline-sm text-emerald-700">{approvedCount}</p>
             </div>
           </div>
-          <div className="bg-industrial-900 border border-primary/30 px-4 py-2.5 rounded-xl flex items-center gap-2.5">
-            <Unlock size={18} className="text-primary" />
+          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-2.5">
+            <span className="material-symbols-outlined text-primary">lock_open</span>
             <div>
-              <p className="text-[10px] uppercase font-bold text-slate-400">Edição Autorizada</p>
-              <p className="text-lg font-extrabold text-primary font-mono">{editAuthorizedCount}</p>
+              <p className="font-label-sm uppercase text-secondary">Com Edição</p>
+              <p className="font-headline-sm text-primary">{editAuthorizedCount}</p>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Formulário para cadastro direto de Docente */}
       <UserForm onSuccess={refreshUsers} />
@@ -161,27 +164,30 @@ export default function AdminDashboard() {
       {notifyTarget && (() => {
         const channels = buildApprovalNotificationChannels(notifyTarget);
         return (
-          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-            <div className="bg-industrial-800 border border-industrial-700 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-industrial-700 pb-3">
+          <div className="fixed inset-0 z-50 bg-on-surface/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-surface-container-lowest rounded-xl max-w-lg w-full p-space-lg space-y-5 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-outline-variant/25 pb-3">
                 <div>
-                  <h3 className="text-base font-bold text-white">
-                    Notificar Aprovação Multiplataforma
+                  <span className="font-label-sm text-primary uppercase tracking-wider">
+                    Comunicação Multiplataforma
+                  </span>
+                  <h3 className="font-headline-sm text-on-surface">
+                    Notificar Aprovação de Acesso
                   </h3>
-                  <p className="text-xs text-slate-400">
+                  <p className="font-body-sm text-secondary">
                     Envie o aviso de liberação para <strong>{notifyTarget.name || notifyTarget.email}</strong>
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setNotifyTarget(null)}
-                  className="text-slate-400 hover:text-white cursor-pointer"
+                  className="text-secondary hover:text-on-surface cursor-pointer"
                 >
                   <X size={18} />
                 </button>
               </div>
 
-              <div className="bg-industrial-900 border border-industrial-750 rounded-xl p-3.5 text-xs text-slate-300 font-mono whitespace-pre-wrap">
+              <div className="bg-surface-container-low rounded-xl p-3.5 font-body-sm text-on-surface font-mono whitespace-pre-wrap">
                 {channels.message}
               </div>
 
@@ -190,7 +196,7 @@ export default function AdminDashboard() {
                   href={channels.whatsappUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow"
+                  className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-label-md flex items-center justify-center gap-2 transition-all shadow-xs"
                 >
                   <MessageCircle size={15} />
                   Enviar por WhatsApp
@@ -198,7 +204,7 @@ export default function AdminDashboard() {
 
                 <a
                   href={channels.smsUrl}
-                  className="py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow"
+                  className="py-2.5 px-4 bg-inverse-surface hover:bg-on-surface text-inverse-on-surface rounded-lg font-label-md flex items-center justify-center gap-2 transition-all shadow-xs"
                 >
                   <MessageSquare size={15} />
                   Enviar por SMS
@@ -206,7 +212,7 @@ export default function AdminDashboard() {
 
                 <a
                   href={channels.mailtoUrl}
-                  className="py-2.5 px-4 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow"
+                  className="py-2.5 px-4 bg-primary-container hover:bg-primary text-on-primary-container rounded-lg font-label-md flex items-center justify-center gap-2 transition-all shadow-xs"
                 >
                   <Mail size={15} />
                   Enviar por E-mail
@@ -215,7 +221,7 @@ export default function AdminDashboard() {
                 {channels.telUrl ? (
                   <a
                     href={channels.telUrl}
-                    className="py-2.5 px-4 bg-industrial-900 hover:bg-industrial-700 border border-industrial-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all"
+                    className="py-2.5 px-4 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-lg font-label-md flex items-center justify-center gap-2 transition-all"
                   >
                     <Phone size={15} />
                     Ligar ({notifyTarget.phone})
@@ -227,7 +233,7 @@ export default function AdminDashboard() {
                       navigator.clipboard.writeText(channels.message);
                       showToast('Mensagem de aprovação copiada para a área de transferência!', 'success');
                     }}
-                    className="py-2.5 px-4 bg-industrial-900 hover:bg-industrial-700 border border-industrial-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    className="py-2.5 px-4 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-lg font-label-md flex items-center justify-center gap-2 transition-all cursor-pointer"
                   >
                     <Copy size={15} />
                     Copiar Mensagem
@@ -235,21 +241,21 @@ export default function AdminDashboard() {
                 )}
               </div>
 
-              <div className="flex justify-between items-center pt-2 border-t border-industrial-700">
+              <div className="flex justify-between items-center pt-2 border-t border-outline-variant/25">
                 <button
                   type="button"
                   onClick={() => {
                     navigator.clipboard.writeText(channels.message);
                     showToast('Texto copiado!', 'info');
                   }}
-                  className="text-xs text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                  className="font-label-sm text-secondary hover:text-on-surface flex items-center gap-1 cursor-pointer"
                 >
                   <Copy size={12} /> Copiar texto para outras redes
                 </button>
                 <button
                   type="button"
                   onClick={() => setNotifyTarget(null)}
-                  className="px-4 py-1.5 bg-industrial-900 hover:bg-industrial-750 border border-industrial-700 text-slate-200 rounded-lg text-xs font-bold cursor-pointer"
+                  className="px-4 py-1.5 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-lg font-label-sm cursor-pointer"
                 >
                   Fechar
                 </button>

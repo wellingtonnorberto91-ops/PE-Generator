@@ -5,7 +5,7 @@ import { useAuthAccess } from '../hooks/useAdmin';
 import { calculateDetailedSchedule } from '../features/calendar/engine';
 import { exportScheduleGanttToExcel } from '../features/export/excelExport';
 import { showToast } from '../components/ui/Toast';
-import { Calendar, Clock, FileDown, FileSpreadsheet, QrCode, Play, Square, CheckCircle, RefreshCw, Users, ShieldAlert, AlertTriangle, X, Save } from 'lucide-react';
+import { Calendar, FileDown, FileSpreadsheet, QrCode, Play, Square, CheckCircle, RefreshCw, Users, ShieldAlert, AlertTriangle, X, Save } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -604,29 +604,35 @@ export function Schedules() {
   const monthsHeader = getMonthsHeader();
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-700">
-      
-      {/* Top Banner and Navigation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 bg-industrial-800 p-6 rounded-2xl border border-industrial-700 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 p-4 opacity-5 pointer-events-none">
-          <Calendar size={120} />
-        </div>
-        
-        <div className="relative z-10 space-y-1">
-          <h1 className="text-2xl font-semibold text-white flex items-center gap-3">
-            <Clock className="text-primary" size={24} />
-            Cronogramas & Chamada Inteligente
+    <div className="space-y-space-lg animate-in fade-in duration-700">
+      {/* Executive Header — Google Stitch Pattern */}
+      <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
+        <div className="flex flex-col gap-space-xs">
+          <div className="flex items-center gap-space-sm">
+            <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
+              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              Logística &amp; Diário de Classe
+            </span>
+            <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              {totalClasses} Aula(s) Programada(s)
+            </span>
+          </div>
+          <h1 className="font-headline-lg text-on-surface tracking-tight">
+            Cronogramas &amp; Chamada Inteligente
           </h1>
-          <p className="text-slate-400 text-xs">Ajuste datas dinamicamente e faça chamada por QR Code em tempo real.</p>
+          <p className="font-body-md text-secondary max-w-2xl">
+            Ajuste datas dinamicamente na linha do tempo pedagógica, exporte o cronograma em Excel (.xlsx) e registre frequência em tempo real.
+          </p>
         </div>
 
-        <div className="relative z-10 flex flex-col md:flex-row gap-4">
+        <div className="flex flex-col sm:flex-row gap-space-sm">
           <div className="flex flex-col gap-1 min-w-[220px]">
-            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest ml-1">Selecionar Turma</label>
+            <label className="font-label-sm text-secondary uppercase tracking-wider">Selecionar Turma</label>
             <select 
               value={selectedPlanId}
               onChange={(e) => setSelectedPlanId(e.target.value)}
-              className="bg-industrial-900 border border-industrial-700 text-white text-xs rounded-xl focus:border-primary block w-full p-2.5 outline-none transition-all cursor-pointer hover:border-industrial-600 appearance-none shadow-sm"
+              className="h-10 px-3 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg focus:border-primary block w-full outline-none transition-all cursor-pointer"
             >
               {plans.map(plan => (
                 <option key={plan.id} value={plan.id}>{plan.name}</option>
@@ -636,11 +642,11 @@ export function Schedules() {
 
           {selectedPlan && selectedPlan.modules && selectedPlan.modules.length > 0 && (
             <div className="flex flex-col gap-1 min-w-[240px]">
-              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest ml-1">Unidade Curricular</label>
+              <label className="font-label-sm text-secondary uppercase tracking-wider">Unidade Curricular</label>
               <select 
                 value={selectedModuleIndex}
                 onChange={(e) => setSelectedModuleIndex(Number(e.target.value))}
-                className="bg-industrial-900 border border-industrial-700 text-white text-xs rounded-xl focus:border-primary block w-full p-2.5 outline-none transition-all cursor-pointer hover:border-industrial-600 appearance-none shadow-sm"
+                className="h-10 px-3 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg focus:border-primary block w-full outline-none transition-all cursor-pointer"
               >
                 {selectedPlan.modules.map((mod, idx) => (
                   <option key={idx} value={idx}>{mod.name}</option>
@@ -649,28 +655,30 @@ export function Schedules() {
             </div>
           )}
         </div>
-      </div>
+      </section>
 
       {/* Tabs Menu */}
-      <div className="flex border-b border-industrial-700">
+      <div className="flex bg-surface-container-lowest p-1.5 rounded-xl shadow-sm w-fit gap-1">
         <button
           onClick={() => setActiveTab('cronograma')}
-          className={`px-6 py-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer ${
+          className={`px-5 py-2.5 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'cronograma' 
-              ? 'border-primary text-primary' 
-              : 'border-transparent text-slate-400 hover:text-white'
+              ? 'bg-primary-container text-on-primary-container shadow-xs' 
+              : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
           }`}
         >
+          <span className="material-symbols-outlined text-[1.1rem]">timeline</span>
           Linha do Tempo Pedagógica
         </button>
         <button
           onClick={() => setActiveTab('chamada')}
-          className={`px-6 py-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer ${
+          className={`px-5 py-2.5 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'chamada' 
-              ? 'border-primary text-primary' 
-              : 'border-transparent text-slate-400 hover:text-white'
+              ? 'bg-primary-container text-on-primary-container shadow-xs' 
+              : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
           }`}
         >
+          <span className="material-symbols-outlined text-[1.1rem]">qr_code_scanner</span>
           Chamada Inteligente (QR Code)
         </button>
       </div>

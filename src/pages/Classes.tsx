@@ -244,56 +244,72 @@ export function Classes() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center bg-industrial-900/40 p-4 border border-industrial-800 rounded-xl">
-        <div>
-          <h1 className="text-2xl font-semibold text-white">Turmas</h1>
-          <p className="text-slate-400 mt-1 text-xs">
-            {activeSubTab === 'turmas' 
-              ? 'Importe a matriz ou gerencie as turmas ativas e o planejamento de datas.' 
+    <div className="space-y-space-lg">
+      {/* Executive Header — Google Stitch Pattern */}
+      <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
+        <div className="flex flex-col gap-space-xs">
+          <div className="flex items-center gap-space-sm">
+            <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
+              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              Secretaria &amp; Matrículas
+            </span>
+            <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              {plans.filter(p => canUserViewPlan(p, access)).length} Turma(s) Ativa(s)
+            </span>
+          </div>
+          <h1 className="font-headline-lg text-on-surface tracking-tight">
+            Gestão de Turmas &amp; Dossiê Digital
+          </h1>
+          <p className="font-body-md text-secondary max-w-2xl">
+            {activeSubTab === 'turmas'
+              ? 'Importe a matriz curricular via Sentry AI ou gerencie as turmas planejadas e autorizações de edição.'
               : 'Gerencie a lista de alunos matriculados e preencha as avaliações no Dossiê Digital.'}
           </p>
         </div>
-        {!tempPlanData && activeSubTab === 'turmas' && (
-          <button
-            onClick={() => setShowCreateArea(!showCreateArea)}
-            className="px-4 py-2 bg-primary hover:bg-primary/95 text-white border border-primary/20 hover:border-primary/45 rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-1.5 cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
-          >
-            {showCreateArea ? (
-              <>Recolher Importação</>
-            ) : (
-              <>
-                <Plus size={14} className="text-white" />
-                Nova Turma
-              </>
-            )}
-          </button>
-        )}
-      </div>
 
-      {/* Abas superiores */}
-      <div className="flex border-b border-industrial-800 gap-1.5 pb-[1px]">
-        <button
-          onClick={() => setActiveSubTab('turmas')}
-          className={`px-5 py-2.5 rounded-t-xl text-xs font-bold transition-all border-t border-x cursor-pointer ${
-            activeSubTab === 'turmas'
-              ? 'bg-industrial-800 border-industrial-700 text-white shadow-[0_-2px_6px_rgba(59,130,246,0.05)]'
-              : 'bg-transparent border-transparent hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Turmas Planejadas
-        </button>
-        <button
-          onClick={() => setActiveSubTab('alunos')}
-          className={`px-5 py-2.5 rounded-t-xl text-xs font-bold transition-all border-t border-x cursor-pointer ${
-            activeSubTab === 'alunos'
-              ? 'bg-industrial-800 border-industrial-700 text-white shadow-[0_-2px_6px_rgba(59,130,246,0.05)]'
-              : 'bg-transparent border-transparent hover:bg-industrial-700/30 text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Alunos & Dossiê Digital
-        </button>
-      </div>
+        <div className="flex flex-wrap items-center gap-space-sm">
+          <div className="flex bg-surface-container-low p-1 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('turmas')}
+              className={`px-3.5 py-2 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeSubTab === 'turmas'
+                  ? 'bg-inverse-surface text-inverse-on-surface shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[1rem]">groups</span>
+              Turmas Planejadas
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('alunos')}
+              className={`px-3.5 py-2 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeSubTab === 'alunos'
+                  ? 'bg-inverse-surface text-inverse-on-surface shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[1rem]">folder_shared</span>
+              Alunos &amp; Dossiê Digital
+            </button>
+          </div>
+
+          {!tempPlanData && activeSubTab === 'turmas' && (
+            <button
+              type="button"
+              onClick={() => setShowCreateArea(!showCreateArea)}
+              className="h-10 px-space-md rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md flex items-center gap-space-xs transition-all shadow-sm cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[1.125rem]">
+                {showCreateArea ? 'expand_less' : 'add'}
+              </span>
+              <span>{showCreateArea ? 'Recolher Importação' : 'Nova Turma'}</span>
+            </button>
+          )}
+        </div>
+      </section>
 
       {activeSubTab === 'turmas' ? (
         <>
@@ -593,11 +609,16 @@ export function Classes() {
         </div>
       )}
 
-      {/* Lista de Turmas Salvas */}
-      <div className="bg-industrial-800 border border-industrial-700 rounded-xl p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6">
-          <h2 className="text-lg font-medium text-white">Turmas Planejadas</h2>
-          <span className="text-[11px] font-mono text-slate-400">
+      {/* Lista de Turmas Salvas — Google Stitch Card Pattern */}
+      <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-space-lg">
+          <div className="flex flex-col">
+            <span className="font-label-sm text-primary uppercase tracking-wider">
+              Catálogo Institucional
+            </span>
+            <h2 className="font-headline-sm text-on-surface mt-0.5">Turmas Planejadas</h2>
+          </div>
+          <span className="px-3 py-1 rounded bg-surface-container-low text-secondary font-label-sm">
             {access.isAdmin
               ? 'Visão do Administrador Único (Todas as Turmas)'
               : 'Visão do Docente (Suas Turmas • Edição sob autorização do Admin)'}
@@ -605,24 +626,27 @@ export function Classes() {
         </div>
         
         {fetching ? (
-          <div className="text-center py-8 text-slate-500">Carregando turmas...</div>
+          <div className="text-center py-8 font-body-md text-secondary">Carregando turmas...</div>
         ) : plans.filter(p => canUserViewPlan(p, access)).length === 0 ? (
-          <div className="text-center py-12 text-slate-500 border border-dashed border-industrial-700 rounded-lg">
+          <div className="text-center py-12 font-body-md text-secondary bg-surface-container-low rounded-xl">
             Nenhuma turma visível para seu perfil. Crie uma turma acima para começar.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-space-md">
             {plans
               .filter(p => canUserViewPlan(p, access))
               .map((p, i) => {
                 const canEditThis = canUserEditPlan(p, access);
                 return (
-                  <div key={p.id || i} className="bg-industrial-900 border border-industrial-700 p-5 rounded-lg border-l-4 border-l-primary flex flex-col justify-between">
+                  <div
+                    key={p.id || i}
+                    className="bg-surface-container-low hover:bg-surface-container transition-all p-space-md rounded-xl border-l-4 border-l-primary flex flex-col justify-between"
+                  >
                     <div>
-                      <div className="flex justify-between items-start gap-4 mb-2">
+                      <div className="flex justify-between items-start gap-4 mb-space-md">
                         <div>
-                          <h3 className="text-white font-medium text-lg leading-snug">{p.name}</h3>
-                          <p className="text-[10px] font-mono text-slate-500 mt-0.5">
+                          <h3 className="font-title-md text-on-surface leading-snug">{p.name}</h3>
+                          <p className="font-label-sm text-secondary mt-0.5">
                             Autor: {p.createdByEmail || SUPER_ADMIN_EMAIL}
                           </p>
                         </div>
@@ -652,10 +676,10 @@ export function Classes() {
                                   showToast('Erro ao alterar autorização da turma.', 'error');
                                 }
                               }}
-                              className={`p-2 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                              className={`px-2.5 py-1.5 rounded-lg font-label-sm flex items-center gap-1 transition-all cursor-pointer ${
                                 p.editAuthorized
-                                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                                  : 'bg-industrial-800 border-industrial-700 text-amber-400'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-tertiary-fixed text-on-tertiary-fixed'
                               }`}
                               title="Autorizar ou bloquear edição desta turma pelo docente"
                             >
@@ -676,35 +700,35 @@ export function Classes() {
                                 }
                                 navigate(`/classes/edit/${p.id}`);
                               }}
-                              className={`p-2 rounded-lg border transition-all flex items-center gap-1.5 text-xs font-bold shadow-sm cursor-pointer ${
+                              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 font-label-sm shadow-sm cursor-pointer ${
                                 canEditThis
-                                  ? 'bg-industrial-800 hover:bg-industrial-700/80 text-slate-300 hover:text-white border-industrial-700 hover:border-industrial-600'
-                                  : 'bg-industrial-950 text-slate-500 border-industrial-800 opacity-75'
+                                  ? 'bg-surface-container-lowest hover:bg-inverse-surface text-on-surface hover:text-inverse-on-surface'
+                                  : 'bg-surface-container-highest text-secondary opacity-75'
                               }`}
                               title={canEditThis ? 'Editar Turma' : 'Edição requer autorização do Administrador'}
                             >
-                              {canEditThis ? <Edit3 size={14} /> : <Lock size={13} className="text-amber-400" />}
+                              {canEditThis ? <Edit3 size={14} /> : <Lock size={13} className="text-tertiary" />}
                               {canEditThis ? 'Editar' : 'Bloqueado'}
                             </button>
                           )}
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-4 text-sm mb-4">
+                      <div className="grid grid-cols-2 gap-3 bg-surface-container-lowest p-3 rounded-lg">
                         <div>
-                          <p className="text-slate-500">Início</p>
-                          <p className="text-slate-200">{new Date(p.startDate + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
+                          <p className="font-label-sm text-secondary uppercase">Início</p>
+                          <p className="font-label-md text-on-surface">{new Date(p.startDate + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
                         </div>
                         <div>
-                          <p className="text-slate-500">Término Calculado</p>
-                          <p className="text-accent font-medium">{new Date(p.endDate + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
+                          <p className="font-label-sm text-secondary uppercase">Término Calculado</p>
+                          <p className="font-label-md text-emerald-700">{new Date(p.endDate + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
                         </div>
                         <div>
-                          <p className="text-slate-500">Carga Horária</p>
-                          <p className="text-slate-200">{p.totalHours}h ({p.hoursPerDay}h/dia)</p>
+                          <p className="font-label-sm text-secondary uppercase">Carga Horária</p>
+                          <p className="font-label-md text-on-surface">{p.totalHours}h ({p.hoursPerDay}h/dia)</p>
                         </div>
                         <div>
-                          <p className="text-slate-500">Módulos</p>
-                          <p className="text-slate-200">{p.modules?.length || 0} extraídos</p>
+                          <p className="font-label-sm text-secondary uppercase">Módulos</p>
+                          <p className="font-label-md text-primary">{p.modules?.length || 0} extraídos</p>
                         </div>
                       </div>
                     </div>

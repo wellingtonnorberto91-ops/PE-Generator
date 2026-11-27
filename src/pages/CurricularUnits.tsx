@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { db, canUserViewPlan } from '../firebase/config';
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
-import { BookOpen, ChevronRight, ChevronDown, Target, Brain, Lightbulb, Info, ShieldCheck, Users, Sparkles } from 'lucide-react';
 import { TeachingPlanCreator } from '../components/Admin/TeachingPlanCreator';
 import { useAuthAccess } from '../hooks/useAdmin';
 
@@ -46,7 +45,6 @@ export function CurricularUnits() {
   const [expandedModule, setExpandedModule] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // States para o criador de plano de ensino
   const [isCreatorOpen, setIsCreatorOpen] = useState(false);
   const [activeModuleForCreator, setActiveModuleForCreator] = useState<Module | null>(null);
 
@@ -64,7 +62,7 @@ export function CurricularUnits() {
           setSelectedPlanId(data[0].id);
         }
       } catch (error) {
-        console.error("Erro ao buscar planos", error);
+        console.error('Erro ao buscar planos', error);
       } finally {
         setLoading(false);
       }
@@ -81,211 +79,231 @@ export function CurricularUnits() {
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-700">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-industrial-800 p-6 rounded-2xl border border-industrial-700 shadow-xl">
-        <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-3">
-            <BookOpen className="text-primary" />
-            Unidades Curriculares
+    <div className="flex flex-col w-full gap-space-lg">
+      {/* STITCH EXECUTIVE HEADER */}
+      <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
+        <div className="flex flex-col gap-1 min-w-0">
+          <div className="flex items-center gap-space-xs flex-wrap">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed text-primary font-label-sm font-bold uppercase tracking-wider">
+              <span className="material-symbols-outlined text-[14px]">verified</span>
+              Matriz Curricular
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              Mapeamento de Competências MSEP
+            </span>
+          </div>
+          <h1 className="font-headline-lg text-on-surface tracking-tight mt-1">
+            Unidades Curriculares &amp; Capacidades
           </h1>
-          <p className="text-slate-400 mt-1">Detalhamento pedagógico e competências por módulo</p>
+          <p className="font-body-md text-secondary">
+            Detalhamento pedagógico de capacidades técnicas, socioemocionais e objetos de conhecimento por módulo
+          </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <label className="text-sm font-medium text-slate-400">Selecionar Plano:</label>
-          <select 
-            value={selectedPlanId}
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="font-label-sm text-secondary uppercase">Turma Ativa:</span>
+          <select
+            value={selectedPlan?.id || ''}
             onChange={(e) => setSelectedPlanId(e.target.value)}
-            className="bg-industrial-900 border border-industrial-700 text-white text-sm rounded-lg focus:ring-primary focus:border-primary block p-2.5 outline-none transition-all"
+            className="h-10 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg px-3.5 outline-none cursor-pointer"
           >
             {visiblePlans.map(plan => (
-              <option key={plan.id} value={plan.id}>{plan.name}</option>
+              <option key={plan.id} value={plan.id}>
+                {plan.name}
+              </option>
             ))}
           </select>
         </div>
-      </div>
+      </section>
 
       {loading ? (
-        <div className="flex flex-col items-center justify-center py-20 gap-4">
-          <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin"></div>
-          <p className="text-slate-400 animate-pulse">Carregando unidades...</p>
+        <div className="flex flex-col items-center justify-center py-20 gap-3">
+          <span className="material-symbols-outlined animate-spin text-primary text-[2rem]">progress_activity</span>
+          <p className="font-body-sm text-secondary">Carregando unidades curriculares...</p>
         </div>
       ) : selectedPlan ? (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {selectedPlan.modules && selectedPlan.modules.length > 0 ? (
-            selectedPlan.modules.map((module, index) => (
-              <div 
-                key={`${module.name}-${index}`}
-                className="bg-industrial-800 border border-industrial-700 rounded-xl overflow-hidden transition-all duration-300 hover:border-industrial-600 shadow-lg"
-              >
-                <button 
-                  onClick={() => toggleModule(module.name)}
-                  className="w-full flex items-center justify-between p-5 text-left hover:bg-industrial-700/30 transition-colors"
+            selectedPlan.modules.map((module, index) => {
+              const isOpen = expandedModule === module.name;
+              const techCaps =
+                module.technicalCapabilities ||
+                module.capacidadesTecnicas ||
+                selectedPlan.msep?.capacidadesTecnicas ||
+                [];
+              const socioCaps =
+                module.socioemotionalCapabilities ||
+                module.capacidadesSocioemocionais ||
+                selectedPlan.msep?.capacidadesSocioemocionais ||
+                [];
+              const knowledges =
+                module.knowledge ||
+                module.conhecimentos ||
+                selectedPlan.msep?.conhecimentos ||
+                [];
+
+              return (
+                <div
+                  key={`${module.name}-${index}`}
+                  className="bg-surface-container-lowest rounded-xl overflow-hidden shadow-sm transition-shadow hover:shadow-md"
                 >
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-lg bg-industrial-900 border border-industrial-700 flex items-center justify-center text-primary font-bold">
-                      {index + 1}
+                  <button
+                    type="button"
+                    onClick={() => toggleModule(module.name)}
+                    className="w-full flex items-center justify-between p-space-md sm:p-space-lg text-left hover:bg-surface-container-low transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-10 h-10 rounded-lg bg-surface-container flex items-center justify-center text-primary font-bold text-sm">
+                        {String(index + 1).padStart(2, '0')}
+                      </div>
+                      <div>
+                        <h3 className="font-headline-sm text-on-surface">{module.name}</h3>
+                        <span className="font-label-sm text-secondary uppercase tracking-wider">
+                          Carga Horária: {module.hours} Horas • {techCaps.length} Capacidades Técnicas
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      <h3 className="font-semibold text-white">{module.name}</h3>
-                      <span className="text-xs text-slate-500 uppercase tracking-wider">{module.hours} Horas</span>
-                    </div>
-                  </div>
-                  {expandedModule === module.name ? <ChevronDown size={20} /> : <ChevronRight size={20} />}
-                </button>
+                    <span className="material-symbols-outlined text-secondary">
+                      {isOpen ? 'expand_less' : 'expand_more'}
+                    </span>
+                  </button>
 
-                {expandedModule === module.name && (
-                  <div className="p-6 border-t border-industrial-700 bg-industrial-900/50 space-y-8 animate-in slide-in-from-top-2 duration-300">
-                    
-                    {/* Banner de Criação Assistida por IA */}
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 bg-gradient-to-r from-primary/10 to-accent/5 border border-primary/20 rounded-xl relative overflow-hidden">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 bg-primary/10 border border-primary/20 rounded-xl text-primary animate-pulse">
-                          <Sparkles size={20} />
+                  {isOpen && (
+                    <div className="p-space-lg border-t border-outline-variant/25 bg-surface-container-low/50 space-y-6">
+                      {/* Banner de Criação Assistida por IA */}
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-space-md bg-surface-container-lowest rounded-xl border border-outline-variant/30 shadow-xs">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-lg bg-primary-fixed text-primary flex items-center justify-center shrink-0">
+                            <span className="material-symbols-outlined text-[1.25rem]">auto_awesome</span>
+                          </div>
+                          <div>
+                            <h4 className="font-title-md text-on-surface">
+                              Matriz de Avaliação Formativa &amp; Plano por Competências
+                            </h4>
+                            <p className="font-body-sm text-secondary mt-0.5">
+                              Estruture critérios críticos/desejáveis, rubricas de 12 níveis e cronograma desta UC com o Sentry AI.
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <h4 className="text-sm font-bold text-white uppercase tracking-wider">Plano de Ensino por Competências</h4>
-                          <p className="text-xs text-slate-400 mt-0.5">Gere e preencha a Tabela de Avaliação Formativa de cada aluno de forma interativa por IA.</p>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveModuleForCreator(module);
+                            setIsCreatorOpen(true);
+                          }}
+                          className="px-4 py-2.5 bg-primary-container hover:bg-primary text-on-primary-container rounded-lg font-label-md font-bold transition-all shadow-sm cursor-pointer shrink-0 flex items-center gap-1.5"
+                        >
+                          <span className="material-symbols-outlined text-[1.1rem]">edit_document</span>
+                          Criar / Editar Matriz Formativa
+                        </button>
                       </div>
-                      <button 
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveModuleForCreator(module);
-                          setIsCreatorOpen(true);
-                        }}
-                        className="px-5 py-2.5 bg-primary hover:bg-blue-600 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-500/10 cursor-pointer self-stretch sm:self-auto text-center"
-                      >
-                        Criar Plano de Ensino
-                      </button>
-                    </div>
 
-                    {/* Objetivos Section */}
-                    <div className="space-y-3">
-                      <h4 className="text-sm font-bold text-primary flex items-center gap-2 uppercase tracking-widest">
-                        <Target size={16} />
-                        Objetivos da Unidade
-                      </h4>
-                      <p className="text-slate-300 leading-relaxed bg-industrial-800/50 p-4 rounded-lg border border-industrial-700/50">
-                        {module.objective || module.objetivo || selectedPlan.msep?.objetivoGeral || "Não extraído do plano de curso."}
-                      </p>
-                    </div>
-
-                    {/* Capacidades & Conhecimentos */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div className="space-y-4">
-                        <h4 className="text-sm font-bold text-amber-400 flex items-center gap-2 uppercase tracking-widest">
-                          <Brain size={16} />
-                          Capacidades Técnicas
+                      {/* Objetivos */}
+                      <div className="space-y-2">
+                        <h4 className="font-label-sm text-primary uppercase tracking-wider flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-[16px]">flag</span>
+                          Objetivo Geral da Unidade
                         </h4>
-                        <ul className="space-y-2">
-                          {(module.technicalCapabilities || module.capacidadesTecnicas || selectedPlan.msep?.capacidadesTecnicas || []).length > 0 ? (
-                            (module.technicalCapabilities || module.capacidadesTecnicas || selectedPlan.msep?.capacidadesTecnicas || []).map((cap: string, i: number) => (
-                              <li key={i} className="flex items-center justify-between gap-2 text-sm text-slate-300 bg-industrial-800 p-3 rounded-lg border border-industrial-700/30">
-                                <div className="flex items-center gap-2">
-                                  <ShieldCheck size={14} className="text-amber-500 shrink-0" />
-                                  <span>{cap}</span>
-                                </div>
-                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
-                                  Técnica
-                                </span>
-                              </li>
-                            ))
-                          ) : (
-                            <li className="text-slate-500 italic text-sm">Não listadas.</li>
-                          )}
-                        </ul>
-                      </div>
-
-                      <div className="space-y-4">
-                        <h4 className="text-sm font-bold text-cyan-400 flex items-center gap-2 uppercase tracking-widest">
-                          <Users size={16} />
-                          Capacidades Socioemocionais
-                        </h4>
-                        <ul className="space-y-2">
-                          {(module.socioemotionalCapabilities || module.capacidadesSocioemocionais || selectedPlan.msep?.capacidadesSocioemocionais || []).length > 0 ? (
-                            (module.socioemotionalCapabilities || module.capacidadesSocioemocionais || selectedPlan.msep?.capacidadesSocioemocionais || []).map((cap: string, i: number) => (
-                              <li key={i} className="flex items-center justify-between gap-2 text-sm text-slate-300 bg-industrial-800 p-3 rounded-lg border border-industrial-700/30">
-                                <div className="flex items-center gap-2">
-                                  <ShieldCheck size={14} className="text-cyan-500 shrink-0" />
-                                  <span>{cap}</span>
-                                </div>
-                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0">
-                                  Socioemocional
-                                </span>
-                              </li>
-                            ))
-                          ) : (
-                            <li className="text-slate-500 italic text-sm">Não listadas.</li>
-                          )}
-                        </ul>
-                      </div>
-                    </div>
-
-                    {/* Conhecimentos Necessários */}
-                    <div className="space-y-4">
-                      <h4 className="text-sm font-bold text-emerald-400 flex items-center gap-2 uppercase tracking-widest">
-                        <BookOpen size={16} />
-                        Conhecimentos Necessários
-                      </h4>
-                      <div className="flex flex-wrap gap-2">
-                        {(module.knowledge || module.conhecimentos || selectedPlan.msep?.conhecimentos || []).length > 0 ? (
-                          (module.knowledge || module.conhecimentos || selectedPlan.msep?.conhecimentos || []).map((k: string, i: number) => (
-                            <span key={i} className="px-3 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full text-xs font-medium">
-                              {k}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-slate-500 italic text-sm">Não listados.</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Recomendações e Sugestões IA */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-industrial-700">
-                      <div className="space-y-3">
-                        <h4 className="text-xs font-bold text-slate-400 flex items-center gap-2 uppercase tracking-widest">
-                          <Info size={14} />
-                          Recomendações do Plano
-                        </h4>
-                        <p className="text-sm text-slate-400 bg-industrial-800/30 p-4 rounded-xl italic">
-                          "{module.recommendations || module.recomendacoes || "Nenhuma recomendação específica encontrada."}"
+                        <p className="font-body-md text-on-surface bg-surface-container-lowest p-4 rounded-lg border border-outline-variant/25">
+                          {module.objective || module.objetivo || selectedPlan.msep?.objetivoGeral || 'Não extraído do plano de curso.'}
                         </p>
                       </div>
 
-                      <div className="space-y-3">
-                        <h4 className="text-xs font-bold text-primary flex items-center gap-2 uppercase tracking-widest">
-                          <Lightbulb size={14} />
-                          Sugestões do Sentry AI
+                      {/* Capacidades Técnicas & Socioemocionais */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+                        <div className="space-y-2.5">
+                          <h4 className="font-label-sm text-tertiary uppercase tracking-wider flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[16px]">precision_manufacturing</span>
+                            Capacidades Técnicas
+                          </h4>
+                          <ul className="space-y-2">
+                            {techCaps.length > 0 ? (
+                              techCaps.map((cap: string, i: number) => (
+                                <li
+                                  key={i}
+                                  className="flex items-center justify-between gap-2 font-body-sm text-on-surface bg-surface-container-lowest p-3 rounded-lg border border-outline-variant/25"
+                                >
+                                  <span>{cap}</span>
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-tertiary-fixed text-on-tertiary-fixed shrink-0">
+                                    Técnica
+                                  </span>
+                                </li>
+                              ))
+                            ) : (
+                              <li className="text-secondary italic font-body-sm">Não listadas.</li>
+                            )}
+                          </ul>
+                        </div>
+
+                        <div className="space-y-2.5">
+                          <h4 className="font-label-sm text-primary uppercase tracking-wider flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[16px]">groups</span>
+                            Capacidades Socioemocionais
+                          </h4>
+                          <ul className="space-y-2">
+                            {socioCaps.length > 0 ? (
+                              socioCaps.map((cap: string, i: number) => (
+                                <li
+                                  key={i}
+                                  className="flex items-center justify-between gap-2 font-body-sm text-on-surface bg-surface-container-lowest p-3 rounded-lg border border-outline-variant/25"
+                                >
+                                  <span>{cap}</span>
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-primary-fixed text-primary shrink-0">
+                                    Socioemocional
+                                  </span>
+                                </li>
+                              ))
+                            ) : (
+                              <li className="text-secondary italic font-body-sm">Não listadas.</li>
+                            )}
+                          </ul>
+                        </div>
+                      </div>
+
+                      {/* Conhecimentos */}
+                      <div className="space-y-2.5">
+                        <h4 className="font-label-sm text-on-surface uppercase tracking-wider flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-[16px]">menu_book</span>
+                          Objetos de Conhecimento
                         </h4>
-                        <div className="text-sm text-slate-300 bg-primary/5 p-4 rounded-xl border border-primary/10 relative group">
-                          <Sparkles className="absolute -top-2 -right-2 text-primary/40 group-hover:scale-125 transition-transform" size={24} />
-                          {module.aiSuggestions || "Aguardando nova extração para gerar sugestões."}
+                        <div className="flex flex-wrap gap-2">
+                          {knowledges.length > 0 ? (
+                            knowledges.map((k: string, i: number) => (
+                              <span
+                                key={i}
+                                className="px-3 py-1 bg-surface-container-lowest text-on-surface border border-outline-variant/30 rounded-full font-label-sm"
+                              >
+                                {k}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-secondary italic font-body-sm">Não listados.</span>
+                          )}
                         </div>
                       </div>
                     </div>
-
-                  </div>
-                )}
-              </div>
-            ))
+                  )}
+                </div>
+              );
+            })
           ) : (
-            <div className="bg-industrial-800 p-12 rounded-2xl text-center border border-dashed border-industrial-700">
-              <p className="text-slate-400">Este plano não possui módulos cadastrados.</p>
+            <div className="bg-surface-container-lowest p-12 rounded-xl text-center shadow-sm">
+              <p className="text-secondary font-body-md">Este plano não possui módulos cadastrados.</p>
             </div>
           )}
         </div>
       ) : (
-        <div className="bg-industrial-800 p-20 rounded-2xl text-center border border-industrial-700">
-          <BookOpen size={48} className="mx-auto text-industrial-600 mb-4" />
-          <h2 className="text-xl font-bold text-white mb-2">Nenhum Plano Encontrado</h2>
-          <p className="text-slate-400">Importe um Plano de Ensino primeiro para ver suas unidades curriculares.</p>
+        <div className="bg-surface-container-lowest p-16 rounded-xl text-center shadow-sm">
+          <span className="material-symbols-outlined text-[3rem] text-secondary mb-2">menu_book</span>
+          <h2 className="font-headline-sm text-on-surface mb-1">Nenhum Plano Encontrado</h2>
+          <p className="font-body-sm text-secondary">Importe uma matriz na aba "Turmas &amp; Matrículas" para visualizar suas unidades curriculares.</p>
         </div>
       )}
 
-      {/* Modal Criador de Plano de Ensino por IA */}
       {activeModuleForCreator && (
-        <TeachingPlanCreator 
+        <TeachingPlanCreator
           isOpen={isCreatorOpen}
           onClose={() => {
             setIsCreatorOpen(false);
@@ -293,10 +311,9 @@ export function CurricularUnits() {
           }}
           module={activeModuleForCreator}
           courseName={selectedPlan?.name || ''}
-          planId={selectedPlanId}
+          planId={selectedPlan?.id || selectedPlanId}
         />
       )}
     </div>
   );
 }
-

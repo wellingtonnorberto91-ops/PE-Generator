@@ -1104,35 +1104,46 @@ export function EvaluationPanel() {
         )}
       </div>
 
-      {/* ── SCREEN HEADER ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-industrial-800 p-6 rounded-2xl border border-industrial-700 shadow-xl print:hidden">
-        <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-3">
-            <Award className="text-primary animate-pulse" />
-            Painel de Atividades & Lançamentos
+      {/* ── SCREEN HEADER — Google Stitch Pattern ── */}
+      <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm print:hidden">
+        <div className="flex flex-col gap-space-xs">
+          <div className="flex items-center gap-space-sm">
+            <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
+              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              Desempenho &amp; Avaliações
+            </span>
+            <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              {students.length} Aluno(s) • {activities.length} Atividade(s)
+            </span>
+          </div>
+          <h1 className="font-headline-lg text-on-surface tracking-tight">
+            Painel de Atividades &amp; Lançamentos
           </h1>
-          <p className="text-slate-400 mt-1">Elaboração de avaliações guiadas por IA, portfólio de entregas e KPIs de desempenho</p>
+          <p className="font-body-md text-secondary max-w-2xl">
+            Elaboração de avaliações guiadas por IA, portfólio de entregas, scanner óptico de provas e matriz de proficiência MSEP.
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-400 uppercase">Turma:</span>
+        <div className="flex flex-wrap items-center gap-space-sm">
+          <div className="flex flex-col gap-1 min-w-[200px]">
+            <span className="font-label-sm text-secondary uppercase">Turma</span>
             <select 
               value={selectedClassId} 
               onChange={e => setSelectedClassId(e.target.value)}
-              className="bg-industrial-900 border border-industrial-700 text-white text-xs rounded-lg p-2.5 outline-none focus:border-primary transition-all cursor-pointer"
+              className="h-10 px-3 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg outline-none focus:border-primary transition-all cursor-pointer"
             >
               {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>
 
           {selectedPlanDetails && selectedPlanDetails.modules.length > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-400 uppercase">UC:</span>
+            <div className="flex flex-col gap-1 min-w-[220px]">
+              <span className="font-label-sm text-secondary uppercase">Unidade Curricular</span>
               <select 
                 value={selectedModuleIndex} 
                 onChange={e => setSelectedModuleIndex(Number(e.target.value))}
-                className="bg-industrial-900 border border-industrial-700 text-white text-xs rounded-lg p-2.5 outline-none focus:border-primary transition-all cursor-pointer max-w-[180px] sm:max-w-xs"
+                className="h-10 px-3 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg outline-none focus:border-primary transition-all cursor-pointer max-w-[240px] sm:max-w-xs"
               >
                 {selectedPlanDetails.modules.map((m, idx) => (
                   <option key={idx} value={idx}>{m.name}</option>
@@ -1141,7 +1152,7 @@ export function EvaluationPanel() {
             </div>
           )}
         </div>
-      </div>
+      </section>
 
       {/* ── TAB NAVIGATION & SAVE ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-industrial-700 pb-3 print:hidden">

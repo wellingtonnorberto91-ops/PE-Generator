@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { createUser } from '../../services/roleService';
 import { showToast } from '../ui/Toast';
-import { UserPlus, Shield } from 'lucide-react';
+import { UserPlus } from 'lucide-react';
 
 export default function UserForm({ onSuccess }: { onSuccess: () => void }) {
   const [name, setName] = useState('');
@@ -43,72 +43,75 @@ export default function UserForm({ onSuccess }: { onSuccess: () => void }) {
 
   return (
     <form
-      className="bg-industrial-800 border border-industrial-700 p-6 rounded-2xl shadow-lg space-y-4"
+      className="bg-surface-container-lowest p-space-lg rounded-xl shadow-sm space-y-space-md"
       onSubmit={handleSubmit}
     >
-      <div className="flex items-center justify-between border-b border-industrial-700 pb-3">
-        <div className="flex items-center gap-2">
-          <UserPlus size={18} className="text-primary" />
-          <h2 className="text-base font-bold text-white uppercase tracking-wider">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-outline-variant/25">
+        <div className="flex flex-col">
+          <span className="font-label-sm text-primary uppercase tracking-wider">
+            Credenciamento Docente
+          </span>
+          <h2 className="font-headline-sm text-on-surface mt-0.5">
             Cadastrar Novo Docente (Aprovação Direta)
           </h2>
         </div>
-        <span className="text-[10px] font-mono bg-industrial-900 border border-industrial-700 text-slate-400 px-2.5 py-1 rounded-full flex items-center gap-1">
-          <Shield size={11} className="text-primary" /> Papel Fixo: Docente (Usuário)
+        <span className="px-2.5 py-1 rounded bg-surface-container-low text-on-surface-variant font-label-sm flex items-center gap-1 self-start sm:self-auto">
+          <span className="material-symbols-outlined text-[0.95rem] text-primary">verified_user</span>
+          Papel Fixo: Docente (Usuário)
         </span>
       </div>
 
       {error && (
-        <p className="text-red-400 text-xs bg-red-500/10 border border-red-500/30 p-2.5 rounded-lg">
+        <p className="text-on-error-container font-body-sm bg-error-container p-2.5 rounded-lg">
           {error}
         </p>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         <div>
-          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Nome do Docente *</label>
+          <label className="block font-label-sm uppercase text-secondary mb-1">Nome do Docente *</label>
           <input
             type="text"
             required
             placeholder="Prof. João Silva"
             value={name}
             onChange={e => setName(e.target.value)}
-            className="w-full px-3 py-2 bg-industrial-900 border border-industrial-700 rounded-lg text-xs text-white focus:outline-none focus:border-primary"
+            className="w-full h-10 px-3 bg-surface-container-low border border-outline-variant/40 rounded-lg font-body-sm text-on-surface focus:outline-none focus:border-primary"
           />
         </div>
         <div>
-          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Email *</label>
+          <label className="block font-label-sm uppercase text-secondary mb-1">Email *</label>
           <input
             type="email"
             required
             placeholder="docente@escola.edu.br"
             value={email}
             onChange={e => setEmail(e.target.value)}
-            className="w-full px-3 py-2 bg-industrial-900 border border-industrial-700 rounded-lg text-xs text-white focus:outline-none focus:border-primary"
+            className="w-full h-10 px-3 bg-surface-container-low border border-outline-variant/40 rounded-lg font-body-sm text-on-surface focus:outline-none focus:border-primary"
           />
         </div>
         <div>
-          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">WhatsApp / Celular</label>
+          <label className="block font-label-sm uppercase text-secondary mb-1">WhatsApp / Celular</label>
           <input
             type="tel"
             placeholder="(11) 99999-9999"
             value={phone}
             onChange={e => setPhone(e.target.value)}
-            className="w-full px-3 py-2 bg-industrial-900 border border-industrial-700 rounded-lg text-xs text-white focus:outline-none focus:border-primary"
+            className="w-full h-10 px-3 bg-surface-container-low border border-outline-variant/40 rounded-lg font-body-sm text-on-surface focus:outline-none focus:border-primary"
           />
         </div>
         <div>
-          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Área / Curso</label>
+          <label className="block font-label-sm uppercase text-secondary mb-1">Área / Curso</label>
           <input
             type="text"
             placeholder="Ex: Mecânica / TI"
             value={department}
             onChange={e => setDepartment(e.target.value)}
-            className="w-full px-3 py-2 bg-industrial-900 border border-industrial-700 rounded-lg text-xs text-white focus:outline-none focus:border-primary"
+            className="w-full h-10 px-3 bg-surface-container-low border border-outline-variant/40 rounded-lg font-body-sm text-on-surface focus:outline-none focus:border-primary"
           />
         </div>
         <div>
-          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Senha Inicial *</label>
+          <label className="block font-label-sm uppercase text-secondary mb-1">Senha Inicial *</label>
           <input
             type="password"
             required
@@ -116,18 +119,18 @@ export default function UserForm({ onSuccess }: { onSuccess: () => void }) {
             placeholder="Mín. 6 caracteres"
             value={password}
             onChange={e => setPassword(e.target.value)}
-            className="w-full px-3 py-2 bg-industrial-900 border border-industrial-700 rounded-lg text-xs text-white focus:outline-none focus:border-primary"
+            className="w-full h-10 px-3 bg-surface-container-low border border-outline-variant/40 rounded-lg font-body-sm text-on-surface focus:outline-none focus:border-primary"
           />
         </div>
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+        <label className="flex items-center gap-2 font-body-sm text-on-surface-variant cursor-pointer select-none">
           <input
             type="checkbox"
             checked={canEdit}
             onChange={e => setCanEdit(e.target.checked)}
-            className="rounded border-industrial-700 bg-industrial-900 text-primary focus:ring-primary"
+            className="rounded border-outline-variant bg-surface-container-low text-primary focus:ring-primary"
           />
           <span>
             Autorizar este docente a <strong>editar turmas e planos existentes</strong> (se desmarcado, poderá visualizar e criar, mas edição fica bloqueada sem sua autorização)
@@ -137,7 +140,7 @@ export default function UserForm({ onSuccess }: { onSuccess: () => void }) {
         <button
           type="submit"
           disabled={loading}
-          className="px-5 py-2.5 bg-primary hover:bg-blue-600 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0 shadow-md"
+          className="h-10 px-space-md bg-primary-container hover:bg-primary disabled:opacity-50 text-on-primary-container font-label-md rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0 shadow-sm"
         >
           <UserPlus size={14} />
           {loading ? 'Criando...' : 'Criar Docente'}

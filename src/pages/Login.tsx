@@ -1,18 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  LogIn,
-  UserPlus,
-  ShieldCheck,
-  Mail,
-  Clock,
-  AlertTriangle,
-  ArrowLeft,
-  Sparkles,
-  Sun,
-  Moon,
-  CheckCircle2,
-} from 'lucide-react';
 import {
   auth,
   isAdmin,
@@ -37,24 +24,6 @@ export function Login() {
   const [department, setDepartment] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  // Tema Padrão: Claro Editorial (Branco, Preto, Vermelho e Dourado)
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem('pe_theme_v3') === 'dark';
-  });
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove('theme-light');
-    if (isDarkMode) {
-      root.classList.add('theme-dark');
-      localStorage.setItem('pe_theme_v3', 'dark');
-    } else {
-      root.classList.remove('theme-dark');
-      localStorage.setItem('pe_theme_v3', 'light');
-    }
-  }, [isDarkMode]);
 
   const [pendingUser, setPendingUser] = useState<{
     name?: string;
@@ -172,93 +141,82 @@ export function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-industrial-900 flex flex-col justify-center items-center p-4 sm:p-6 relative">
-      {/* Top right theme switcher */}
-      <div className="fixed top-5 right-5 z-20">
-        <button
-          type="button"
-          onClick={() => setIsDarkMode(prev => !prev)}
-          className="px-3.5 py-2 rounded-xl bg-industrial-800 hover:bg-industrial-950 border border-industrial-700 text-xs font-bold text-slate-200 flex items-center gap-2 transition-all cursor-pointer shadow-md"
-        >
-          {isDarkMode ? (
-            <>
-              <Sun size={15} className="text-amber-400" />
-              Tema Claro Editorial
-            </>
-          ) : (
-            <>
-              <Moon size={15} className="text-red-600" />
-              Modo Noturno
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Editorial Asymmetric Container: Monólito Preto/Vermelho/Dourado + Painel Branco Puro */}
-      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 bg-industrial-800 border-2 border-zinc-900/15 rounded-3xl shadow-2xl overflow-hidden">
-        {/* Coluna Editorial em Preto Absoluto com Vermelho e Dourado (5/12) */}
-        <div className="editorial-dark-card lg:col-span-5 bg-zinc-950 text-white p-8 border-b lg:border-b-0 lg:border-r-2 border-amber-500/60 flex flex-col justify-between relative overflow-hidden">
-          <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-red-600 via-amber-400 to-red-600" />
-
-          <div className="space-y-6 relative z-10">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[10px] font-mono font-bold uppercase tracking-widest">
-              <Sparkles size={12} className="text-amber-400" /> Sentry AI • Edição MSEP
+    <div className="min-h-screen bg-surface font-body-md text-on-surface flex flex-col justify-center items-center p-4 sm:p-6">
+      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 bg-surface-container-lowest border border-outline-variant/30 rounded-xl shadow-md overflow-hidden">
+        {/* Coluna Institucional Stitch (5/12) */}
+        <div className="lg:col-span-5 bg-surface-container-low p-8 border-b lg:border-b-0 lg:border-r border-outline-variant/30 flex flex-col justify-between">
+          <div className="space-y-5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed text-primary font-label-sm font-bold uppercase tracking-wider">
+                <span className="material-symbols-outlined text-[14px]">verified</span>
+                Unidade Central
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                SENAI • MSEP
+              </span>
             </div>
 
-            <div>
-              <div className="w-12 h-12 rounded-2xl bg-red-600 border-2 border-amber-400 flex items-center justify-center text-white font-extrabold text-lg shadow-lg mb-4">
+            <div className="flex items-center gap-3 pt-1">
+              <div className="w-10 h-10 rounded-lg bg-primary-container text-on-primary flex items-center justify-center font-extrabold text-sm shadow-xs">
                 PE
               </div>
-              <h1 className="text-3xl font-extrabold text-white tracking-tight leading-tight">
-                PE <span className="text-amber-400">GENERATOR</span>
-              </h1>
-              <p className="text-xs text-zinc-300 mt-2.5 leading-relaxed">
-                Engenharia pedagógica assistida por IA para geração de Planos de Ensino, Cronogramas Gantt e Avaliações por Competências.
-              </p>
+              <div>
+                <h1 className="font-headline-md text-on-surface tracking-tight leading-none">
+                  PE<span className="text-primary">Generator</span>
+                </h1>
+                <span className="font-label-sm text-secondary uppercase tracking-wider text-[10px]">
+                  Liderança Educacional
+                </span>
+              </div>
             </div>
 
-            <div className="space-y-3 pt-2">
+            <p className="font-body-sm text-secondary leading-relaxed">
+              Plataforma integrada de gestão pedagógica assistida por IA para geração de Planos de Ensino, Cronogramas Gantt e Avaliações por Competências.
+            </p>
+
+            <div className="space-y-2.5 pt-2">
               {[
-                'Planos de Ensino sincronizados com Cronogramas Gantt',
-                'Exportação oficial para Excel (.xlsx) e Impressão A4',
-                'Chamada Inteligente por QR Code e Matriz de Risco',
+                { icon: 'menu_book', text: 'Planos de Ensino sincronizados com Cronogramas Gantt' },
+                { icon: 'table_view', text: 'Exportação oficial para Excel (.xlsx) e Impressão A4' },
+                { icon: 'qr_code_2', text: 'Chamada Inteligente por QR Code e Diário Digital' },
               ].map((feat, i) => (
-                <div key={i} className="flex items-start gap-2.5 text-xs text-zinc-200">
-                  <CheckCircle2 size={15} className="text-amber-400 shrink-0 mt-0.5" />
-                  <span>{feat}</span>
+                <div key={i} className="flex items-center gap-2.5 p-2.5 rounded-lg bg-surface-container-lowest border border-outline-variant/25">
+                  <span className="material-symbols-outlined text-tertiary text-[1.15rem]">{feat.icon}</span>
+                  <span className="font-body-sm text-on-surface font-medium">{feat.text}</span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="pt-6 mt-8 border-t border-zinc-800 relative z-10">
-            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-              Governança & Administração Única
-            </p>
-            <p className="text-xs font-mono font-bold text-amber-400 mt-1 flex items-center gap-1.5">
-              <ShieldCheck size={14} className="text-red-500" />
-              {SUPER_ADMIN_EMAIL}
-            </p>
+          <div className="pt-6 mt-6 border-t border-outline-variant/30">
+            <span className="font-label-sm text-secondary uppercase tracking-wider block">
+              Governança &amp; Administração Única
+            </span>
+            <div className="flex items-center gap-1.5 mt-1 font-label-md text-primary font-bold">
+              <span className="material-symbols-outlined text-[16px]">shield_person</span>
+              <span>{SUPER_ADMIN_EMAIL}</span>
+            </div>
           </div>
         </div>
 
-        {/* Coluna de Acesso / Pré-Cadastro em Branco Clean (7/12) */}
-        <div className="lg:col-span-7 p-8 sm:p-10 flex flex-col justify-center bg-industrial-800">
+        {/* Coluna de Acesso / Pré-Cadastro Stitch (7/12) */}
+        <div className="lg:col-span-7 p-8 sm:p-10 flex flex-col justify-center bg-surface-container-lowest">
           {mode !== 'pending' && (
-            <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-industrial-950 border border-industrial-750 rounded-2xl mb-6">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-surface-container-low border border-outline-variant/30 rounded-lg mb-6">
               <button
                 type="button"
                 onClick={() => {
                   setMode('login');
                   setError('');
                 }}
-                className={`py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                className={`py-2 font-label-md rounded-md transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   mode === 'login'
-                    ? 'editorial-dark-card bg-zinc-950 text-white shadow-md border border-amber-500/40'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-primary-container text-on-primary-container shadow-xs font-bold'
+                    : 'text-secondary hover:text-on-surface'
                 }`}
               >
-                <LogIn size={14} className={mode === 'login' ? 'text-amber-400' : ''} />
+                <span className="material-symbols-outlined text-[1.1rem]">login</span>
                 Entrar no Sistema
               </button>
               <button
@@ -267,21 +225,21 @@ export function Login() {
                   setMode('signup');
                   setError('');
                 }}
-                className={`py-2.5 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                className={`py-2 font-label-md rounded-md transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   mode === 'signup'
-                    ? 'editorial-dark-card bg-zinc-950 text-white shadow-md border border-amber-500/40'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-primary-container text-on-primary-container shadow-xs font-bold'
+                    : 'text-secondary hover:text-on-surface'
                 }`}
               >
-                <UserPlus size={14} className={mode === 'signup' ? 'text-amber-400' : ''} />
+                <span className="material-symbols-outlined text-[1.1rem]">person_add</span>
                 Pré-Cadastro Docente
               </button>
             </div>
           )}
 
           {error && (
-            <div className="bg-red-500/10 border border-red-500/40 text-red-600 p-3.5 rounded-xl text-xs text-center mb-5 flex items-center justify-center gap-2 font-semibold">
-              <AlertTriangle size={15} className="shrink-0" />
+            <div className="bg-error-container text-on-error-container p-3 rounded-lg font-body-sm text-center mb-5 flex items-center justify-center gap-2 font-semibold">
+              <span className="material-symbols-outlined text-[1.1rem]">error</span>
               <span>{error}</span>
             </div>
           )}
@@ -289,13 +247,20 @@ export function Login() {
           {mode === 'login' && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-400 mb-1.5">
+                <h2 className="font-headline-sm text-on-surface">Acesso Institucional</h2>
+                <p className="font-body-sm text-secondary mt-0.5">
+                  Entre com suas credenciais para acessar o painel pedagógico
+                </p>
+              </div>
+
+              <div>
+                <label className="block font-label-sm text-secondary uppercase tracking-wider mb-1">
                   E-mail Institucional
                 </label>
                 <input
                   type="email"
                   required
-                  className="w-full bg-industrial-950 border border-industrial-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                  className="w-full h-10 bg-surface-container-low border border-outline-variant/40 rounded-lg px-3.5 font-body-sm text-on-surface focus:outline-none focus:border-on-surface transition-all"
                   placeholder="docente@escola.edu.br"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -303,13 +268,13 @@ export function Login() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-400 mb-1.5">
+                <label className="block font-label-sm text-secondary uppercase tracking-wider mb-1">
                   Senha de Acesso
                 </label>
                 <input
                   type="password"
                   required
-                  className="w-full bg-industrial-950 border border-industrial-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                  className="w-full h-10 bg-surface-container-low border border-outline-variant/40 rounded-lg px-3.5 font-body-sm text-on-surface focus:outline-none focus:border-on-surface transition-all"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -319,76 +284,80 @@ export function Login() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-primary hover:bg-red-700 disabled:opacity-50 text-white font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg shadow-red-600/20 mt-4 cursor-pointer text-sm border border-amber-400/30"
+                className="w-full py-2.5 px-5 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md font-bold transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer mt-2"
               >
-                {loading ? (
-                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                ) : (
-                  <>
-                    <LogIn size={17} />
-                    Acessar Plataforma
-                  </>
-                )}
+                <span className="material-symbols-outlined text-[1.125rem]">login</span>
+                <span>{loading ? 'Autenticando...' : 'Entrar na Plataforma'}</span>
               </button>
             </form>
           )}
 
           {mode === 'signup' && (
             <form onSubmit={handlePreSignup} className="space-y-3.5">
-              <div className="p-3 bg-amber-500/10 border border-amber-500/40 rounded-xl text-[11px] text-amber-800 leading-relaxed font-medium">
-                Seu pré-cadastro será enviado por e-mail ao Administrador (<strong>{SUPER_ADMIN_EMAIL}</strong>). O acesso e a confirmação serão liberados após aprovação.
+              <div className="p-3 bg-tertiary-fixed/50 border border-outline-variant/30 rounded-lg font-body-sm text-on-tertiary-fixed">
+                Seu pré-cadastro será enviado por e-mail ao Administrador (<strong>{SUPER_ADMIN_EMAIL}</strong>) para aprovação.
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">Nome Completo *</label>
+                <label className="block font-label-sm text-secondary uppercase tracking-wider mb-1">
+                  Nome Completo *
+                </label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Ex: Prof. Carlos Mendes"
-                  className="w-full bg-industrial-950 border border-industrial-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-primary"
+                  className="w-full h-10 bg-surface-container-low border border-outline-variant/40 rounded-lg px-3.5 font-body-sm text-on-surface focus:outline-none focus:border-on-surface"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">E-mail *</label>
+                <label className="block font-label-sm text-secondary uppercase tracking-wider mb-1">
+                  E-mail *
+                </label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="docente@escola.edu.br"
-                  className="w-full bg-industrial-950 border border-industrial-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-primary"
+                  className="w-full h-10 bg-surface-container-low border border-outline-variant/40 rounded-lg px-3.5 font-body-sm text-on-surface focus:outline-none focus:border-on-surface"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">WhatsApp / Celular *</label>
+                  <label className="block font-label-sm text-secondary uppercase tracking-wider mb-1">
+                    WhatsApp / Celular *
+                  </label>
                   <input
                     type="tel"
                     required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="(11) 99999-9999"
-                    className="w-full bg-industrial-950 border border-industrial-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-primary"
+                    className="w-full h-10 bg-surface-container-low border border-outline-variant/40 rounded-lg px-3.5 font-body-sm text-on-surface focus:outline-none focus:border-on-surface"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">Área / Curso</label>
+                  <label className="block font-label-sm text-secondary uppercase tracking-wider mb-1">
+                    Área / Curso
+                  </label>
                   <input
                     type="text"
                     value={department}
                     onChange={(e) => setDepartment(e.target.value)}
                     placeholder="Ex: Mecânica / TI"
-                    className="w-full bg-industrial-950 border border-industrial-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-primary"
+                    className="w-full h-10 bg-surface-container-low border border-outline-variant/40 rounded-lg px-3.5 font-body-sm text-on-surface focus:outline-none focus:border-on-surface"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">Definir Senha *</label>
+                <label className="block font-label-sm text-secondary uppercase tracking-wider mb-1">
+                  Definir Senha *
+                </label>
                 <input
                   type="password"
                   required
@@ -396,67 +365,61 @@ export function Login() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Mínimo 6 caracteres"
-                  className="w-full bg-industrial-950 border border-industrial-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-primary"
+                  className="w-full h-10 bg-surface-container-low border border-outline-variant/40 rounded-lg px-3.5 font-body-sm text-on-surface focus:outline-none focus:border-on-surface"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={loading}
-                className="editorial-dark-card w-full bg-zinc-950 hover:bg-red-600 disabled:opacity-50 text-white font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg mt-3 cursor-pointer text-sm border border-amber-400/50"
+                className="w-full py-2.5 px-5 rounded-lg bg-inverse-surface hover:bg-on-background text-inverse-on-surface font-label-md font-bold transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer mt-2"
               >
-                {loading ? (
-                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                ) : (
-                  <>
-                    <UserPlus size={17} className="text-amber-400" />
-                    Enviar Pré-Cadastro para Aprovação
-                  </>
-                )}
+                <span className="material-symbols-outlined text-[1.125rem]">how_to_reg</span>
+                <span>{loading ? 'Enviando...' : 'Enviar Pré-Cadastro para Aprovação'}</span>
               </button>
             </form>
           )}
 
           {mode === 'pending' && pendingUser && (
-            <div className="space-y-5 text-center">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-600">
-                <Clock size={28} className="animate-pulse" />
+            <div className="space-y-4 text-center">
+              <div className="w-12 h-12 mx-auto rounded-lg bg-tertiary-fixed text-on-tertiary-fixed flex items-center justify-center">
+                <span className="material-symbols-outlined text-[1.5rem]">schedule</span>
               </div>
 
-              <div className="space-y-1.5">
-                <h2 className="text-lg font-extrabold text-white">Pré-Cadastro Aguardando Aprovação</h2>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Olá <strong>{pendingUser.name || pendingUser.email}</strong>! Seu pré-cadastro foi registrado e enviado ao Administrador Único:
+              <div className="space-y-1">
+                <h2 className="font-headline-sm text-on-surface">Pré-Cadastro Aguardando Aprovação</h2>
+                <p className="font-body-sm text-secondary">
+                  Olá <strong>{pendingUser.name || pendingUser.email}</strong>! Sua solicitação foi encaminhada para:
                 </p>
-                <p className="text-xs font-mono font-bold text-primary bg-industrial-950 py-1.5 px-3 rounded-xl border border-industrial-700 inline-block">
+                <span className="inline-block px-3 py-1 rounded bg-primary-fixed text-primary font-label-sm font-bold">
                   {SUPER_ADMIN_EMAIL}
-                </p>
+                </span>
               </div>
 
-              <div className="bg-industrial-950 border border-industrial-750 rounded-2xl p-4 text-left text-xs text-slate-400 space-y-1.5">
-                <p>• <strong>Status atual:</strong> <span className="text-amber-600 font-bold">Pendente de Aprovação</span></p>
-                <p>• <strong>Notificação Multiplataforma:</strong> Assim que aprovado, você receberá a confirmação por <strong>WhatsApp, SMS, E-mail ou Telefone</strong> ({pendingUser.phone || pendingUser.email}).</p>
+              <div className="bg-surface-container-low rounded-lg p-3.5 text-left font-body-sm text-secondary space-y-1">
+                <p>• <strong className="text-on-surface">Status:</strong> <span className="text-tertiary font-bold">Pendente de Aprovação</span></p>
+                <p>• <strong className="text-on-surface">Aviso de Liberação:</strong> Você será notificado por <strong>WhatsApp, SMS, E-mail ou Telefone</strong> ({pendingUser.phone || pendingUser.email}).</p>
               </div>
 
-              <div className="space-y-2.5 pt-1">
+              <div className="space-y-2 pt-1">
                 <a
                   href={buildPreRegistrationMailtoForAdmin(pendingUser)}
                   onClick={() => {
                     sendPreRegistrationEmailToAdmin(pendingUser);
                     showToast('Reenviando e-mail de pré-cadastro ao Administrador...', 'info');
                   }}
-                  className="w-full py-3 px-4 bg-primary hover:bg-red-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-md"
+                  className="w-full py-2.5 px-4 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
                 >
-                  <Mail size={15} />
+                  <span className="material-symbols-outlined text-[1.1rem]">mail</span>
                   Confirmar Solicitação por E-mail ao Admin
                 </a>
 
                 <button
                   type="button"
                   onClick={() => setMode('login')}
-                  className="w-full py-2.5 px-4 bg-industrial-950 hover:bg-industrial-750 text-slate-300 border border-industrial-700 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-2 px-4 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <ArrowLeft size={14} />
+                  <span className="material-symbols-outlined text-[1rem]">arrow_back</span>
                   Voltar para Tela de Login
                 </button>
               </div>
