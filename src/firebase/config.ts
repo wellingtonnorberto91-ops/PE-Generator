@@ -1,7 +1,7 @@
-import { initializeApp, getApps, getApp } from "firebase/app";
+import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore, doc, getDoc, setDoc } from "firebase/firestore";
-import { getAnalytics, isSupported } from "firebase/analytics";
+import { getFirestore, doc, getDoc, setDoc, type Firestore } from "firebase/firestore";
+import { getAnalytics, isSupported, type Analytics } from "firebase/analytics";
 
 export const SUPER_ADMIN_EMAIL = "wellington.norberto91@gmail.com";
 
@@ -15,18 +15,8 @@ export const firebaseConfig = {
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 };
 
-export interface UserAccessProfile {
-  uid: string;
-  email: string;
-  name?: string;
-  phone?: string;
-  department?: string;
-  role: "admin" | "user";
-  status: "pending" | "approved" | "blocked";
-  canEdit: boolean;
-  createdAt?: string;
-  approvedAt?: string;
-}
+import type { UserAccessProfile } from "../types";
+export type { UserAccessProfile };
 
 const isTesting = typeof process !== "undefined" && process.env.VITEST;
 export const hasValidConfig = Boolean(
@@ -37,10 +27,15 @@ export const hasValidConfig = Boolean(
     isTesting
 );
 
-let app: any = null;
+let app: FirebaseApp | null = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export let auth: any = null;
-export let db: any = null;
-export let analytics: any = null;
+export let db: Firestore | null = null;
+export let analytics: Analytics | null = null;
+
+export function isFirestoreReady(): boolean {
+  return Boolean(db) && (hasValidConfig || Boolean(isTesting));
+}
 
 if (hasValidConfig) {
   try {
@@ -74,15 +69,17 @@ if (!isTesting && (!auth || !db)) {
   };
   auth = {
     currentUser: mockCurrentUser,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onAuthStateChanged: (cb: any) => {
       setTimeout(() => {
         cb(auth.currentUser);
-      }, 100);
+      }, 50);
       return () => {};
     },
     signOut: async () => {
-      console.log("Mock SignOut triggered");
+      auth.currentUser = null;
     },
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     signInWithEmailAndPassword: async (_a: any, email?: string) => {
       const targetEmail = email || SUPER_ADMIN_EMAIL;
       auth.currentUser = {
@@ -92,8 +89,8 @@ if (!isTesting && (!auth || !db)) {
       };
       return { user: auth.currentUser };
     },
-  } as any;
-  db = {} as any;
+  };
+  db = null;
 }
 
 /**
@@ -113,7 +110,7 @@ export async function isAdmin(uid?: string, emailHint?: string | null): Promise<
     return true;
   }
 
-  if (!db || (!isTesting && Object.keys(db).length === 0)) {
+  if (!db) {
     return isSuperAdminEmail(activeEmail);
   }
 
@@ -147,7 +144,7 @@ export async function getUserAccessProfile(user: { uid: string; email?: string |
       status: "approved",
       canEdit: true,
     };
-    if (db && Object.keys(db).length > 0) {
+    if (db) {
       try {
         await setDoc(
           doc(db, "users", user.uid),
@@ -169,7 +166,7 @@ export async function getUserAccessProfile(user: { uid: string; email?: string |
   }
 
   // Modo Mock para usuário comum
-  if (!db || (!isTesting && Object.keys(db).length === 0)) {
+  if (!db) {
     return {
       uid: user.uid,
       email,
@@ -216,7 +213,7 @@ export async function setCustomUserClaims(uid: string, claims: Record<string, un
 }
 
 export async function syncRolesToFirestore(uid: string, adminFlag: boolean) {
-  if (!db || (!isTesting && Object.keys(db).length === 0)) return;
+  if (!db) return;
   try {
     await setDoc(doc(db, "users", uid), { role: adminFlag ? "admin" : "user" }, { merge: true });
   } catch (e) {

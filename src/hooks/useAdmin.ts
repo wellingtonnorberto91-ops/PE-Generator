@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   auth,
+  hasValidConfig,
   isAdmin,
   getUserAccessProfile,
   isSuperAdminEmail,
@@ -17,17 +18,16 @@ export function useAuthAccess() {
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    if (!auth || typeof auth.onAuthStateChanged !== 'function') {
-      setLoading(false);
-      return;
-    }
+    let active = true;
 
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const resolveUser = async (user: { uid: string; email?: string | null; displayName?: string | null } | null) => {
+      if (!active) return;
       if (user) {
         const [adminFlag, accessProfile] = await Promise.all([
           isAdmin(user.uid, user.email),
           getUserAccessProfile(user),
         ]);
+        if (!active) return;
         setAdmin(adminFlag);
         setProfile(accessProfile);
       } else {
@@ -35,48 +35,61 @@ export function useAuthAccess() {
         setProfile(null);
       }
       setLoading(false);
+    };
+
+    if (!hasValidConfig) {
+      void resolveUser(auth?.currentUser || null);
+      return () => {
+        active = false;
+      };
+    }
+
+    if (!auth) {
+      void resolveUser(null);
+      return () => {
+        active = false;
+      };
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      void resolveUser(user);
     });
 
     return () => {
+      active = false;
       if (typeof unsubscribe === 'function') unsubscribe();
     };
   }, []);
 
-  return {
-    isAdmin: admin,
-    profile,
-    loading,
-    canEdit: admin || Boolean(profile?.canEdit),
-    uid: profile?.uid || auth?.currentUser?.uid || '',
-    email: profile?.email || auth?.currentUser?.email || '',
-  };
+  const uid = profile?.uid || auth?.currentUser?.uid || '';
+  const email = profile?.email || auth?.currentUser?.email || '';
+  const canEdit = admin || Boolean(profile?.canEdit);
+
+  return useMemo(
+    () => ({
+      isAdmin: admin,
+      profile,
+      loading,
+      canEdit,
+      uid,
+      email,
+    }),
+    [admin, profile, loading, canEdit, uid, email]
+  );
 }
 
 export default function useAdmin() {
-  const [admin, setAdmin] = useState<boolean>(() =>
-    isSuperAdminEmail(auth?.currentUser?.email)
-  );
+  const { isAdmin: admin, loading, profile } = useAuthAccess();
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!auth || typeof auth.onAuthStateChanged !== 'function') return;
-
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        const adminFlag = await isAdmin(user.uid, user.email);
-        setAdmin(adminFlag);
-        if (!adminFlag) {
-          navigate('/', { replace: true });
-        }
-      } else {
-        setAdmin(false);
-        navigate('/login', { replace: true });
-      }
-    });
-    return () => {
-      if (typeof unsubscribe === 'function') unsubscribe();
-    };
-  }, [navigate]);
+    if (loading) return;
+    if (!profile) {
+      navigate('/login', { replace: true });
+    } else if (!admin) {
+      navigate('/', { replace: true });
+    }
+  }, [admin, loading, profile, navigate]);
 
   return admin;
 }

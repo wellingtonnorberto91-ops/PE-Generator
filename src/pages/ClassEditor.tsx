@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { db, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
-import { doc, getDoc, updateDoc, collection, getDocs } from 'firebase/firestore';
+import { db, isFirestoreReady, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
-import { showToast } from '../components/ui/Toast';
+import { fetchScopedDocs } from '../services/firestoreAccess';
+import { showToast } from '../components/ui/toastBus';
 import { calculateEndDate, calculateDetailedSchedule, type DetailedScheduleResult } from '../features/calendar/engine';
 import { organizeKnowledgePrecedence } from '../features/ai-core/gemini';
 import { 
@@ -213,26 +214,27 @@ export function ClassEditor() {
     setPrecedenceModal(null);
   };
 
-  // Load holidays
+  // Load holidays (RBAC scoped)
   useEffect(() => {
+    if (access.loading) return;
     const fetchHolidays = async () => {
       try {
-        const snap = await getDocs(collection(db, 'calendars'));
-        const dates: string[] = [];
-        snap.forEach(d => dates.push(d.data().date));
-        setHolidays(dates);
+        const docs = await fetchScopedDocs<{ date: string }>('calendars', access);
+        setHolidays(docs.map(d => d.date).filter(Boolean));
       } catch (err) {
         console.error("Erro ao buscar feriados", err);
       }
     };
     fetchHolidays();
-  }, []);
+  }, [access]);
 
   // Load teaching plan
   useEffect(() => {
     if (!id) return;
+    let active = true;
     const loadPlan = async () => {
       try {
+        if (!isFirestoreReady() || !db) return;
         const docRef = doc(db, 'teaching_plans', id);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
@@ -269,10 +271,11 @@ export function ClassEditor() {
         console.error("Erro ao carregar turma", err);
         alert("Erro ao carregar dados da turma.");
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
-    loadPlan();
+    void loadPlan();
+    return () => { active = false; };
   }, [id, navigate]);
 
   // Weekdays handler
@@ -424,6 +427,10 @@ export function ClassEditor() {
         scheduleOverrides
       };
 
+      if (!isFirestoreReady() || !db) {
+        showToast('Modo local sem Firebase configurado.', 'info');
+        return;
+      }
       await updateDoc(doc(db, 'teaching_plans', id), updatedPlan);
       showToast('Alterações salvas com sucesso!', 'success');
       navigate('/classes');
@@ -453,12 +460,12 @@ export function ClassEditor() {
         <div className="flex items-center gap-4">
           <button 
             onClick={() => navigate('/classes')} 
-            className="p-3 bg-industrial-900 hover:bg-industrial-700/50 rounded-2xl border border-industrial-700 text-slate-400 hover:text-white transition-all shadow-md"
+            className="p-3 bg-industrial-900 hover:bg-industrial-700/50 rounded-2xl border border-industrial-700 text-slate-400 hover:text-on-surface transition-all shadow-md"
           >
             <ArrowLeft size={20} />
           </button>
           <div>
-            <h1 className="text-2xl font-extrabold text-white flex items-center gap-3">
+            <h1 className="text-2xl font-extrabold text-on-surface flex items-center gap-3">
               Editar Turma: <span className="text-primary">{name || 'Sem nome'}</span>
             </h1>
             <p className="text-slate-400 text-sm mt-1">Configure parâmetros, reordene módulos e personalize datas do cronograma</p>
@@ -468,7 +475,7 @@ export function ClassEditor() {
         <div className="flex gap-3">
           <button 
             onClick={() => navigate('/classes')} 
-            className="px-5 py-2.5 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700/50 text-slate-300 rounded-xl font-medium transition-all"
+            className="px-5 py-2.5 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700/50 text-on-surface-variant rounded-xl font-medium transition-all"
           >
             Cancelar
           </button>
@@ -493,28 +500,28 @@ export function ClassEditor() {
       <div className="bg-industrial-800 rounded-2xl border border-industrial-700 overflow-hidden flex shadow-lg">
         <button 
           onClick={() => setActiveTab('general')}
-          className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'general' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+          className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'general' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-on-surface'}`}
         >
           <Settings size={16} />
           Configurações Gerais
         </button>
         <button 
           onClick={() => setActiveTab('modules')}
-          className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'modules' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+          className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'modules' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-on-surface'}`}
         >
           <Layers size={16} />
           Módulos ({modules.length})
         </button>
         <button 
           onClick={() => setActiveTab('msep')}
-          className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'msep' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+          className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'msep' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-on-surface'}`}
         >
           <BookOpen size={16} />
           Matriz Pedagógica MSEP
         </button>
         <button 
           onClick={() => setActiveTab('schedule')}
-          className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'schedule' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+          className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'schedule' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-on-surface'}`}
         >
           <Calendar size={16} />
           Cronograma & Notas
@@ -527,36 +534,36 @@ export function ClassEditor() {
         {/* TAB 1: General Settings */}
         {activeTab === 'general' && (
           <div className="space-y-6 max-w-3xl">
-            <h2 className="text-lg font-bold text-white mb-4">Dados Estruturais da Turma</h2>
+            <h2 className="text-lg font-bold text-on-surface mb-4">Dados Estruturais da Turma</h2>
             
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-slate-300 mb-2">Nome da Turma</label>
+                <label className="block text-sm font-medium text-on-surface-variant mb-2">Nome da Turma</label>
                 <input 
                   type="text" 
                   value={name} 
                   onChange={e => setName(e.target.value)}
-                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-white outline-none transition-all shadow-inner"
+                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-on-surface outline-none transition-all shadow-inner"
                   placeholder="Ex: Técnico em Desenvolvimento de Sistemas - Tarde"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-2">Data de Início</label>
+                <label className="block text-sm font-medium text-on-surface-variant mb-2">Data de Início</label>
                 <input 
                   type="date" 
                   value={startDate} 
                   onChange={e => setStartDate(e.target.value)}
-                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-white outline-none transition-all shadow-inner cursor-pointer"
+                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-on-surface outline-none transition-all shadow-inner cursor-pointer"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-2">Carga Horária Diária (Horas/Dia)</label>
+                <label className="block text-sm font-medium text-on-surface-variant mb-2">Carga Horária Diária (Horas/Dia)</label>
                 <select 
                   value={hoursPerDay} 
                   onChange={e => setHoursPerDay(Number(e.target.value))}
-                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-white outline-none transition-all shadow-inner cursor-pointer"
+                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-on-surface outline-none transition-all shadow-inner cursor-pointer"
                 >
                   <option value={2}>2 horas por dia</option>
                   <option value={3}>3 horas por dia</option>
@@ -567,7 +574,7 @@ export function ClassEditor() {
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-slate-300 mb-3">Dias Letivos na Semana</label>
+                <label className="block text-sm font-medium text-on-surface-variant mb-3">Dias Letivos na Semana</label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3">
                   {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day, idx) => {
                     const active = (Array.isArray(classDays) ? classDays : []).some(d => Number(d) === idx);
@@ -576,7 +583,7 @@ export function ClassEditor() {
                         key={day}
                         type="button"
                         onClick={(e) => { e.preventDefault(); toggleDay(idx); }}
-                        className={`py-3 px-2 rounded-xl text-xs font-bold border transition-all ${active ? 'bg-primary/20 border-primary text-primary shadow-lg shadow-blue-500/10' : 'bg-industrial-900 border-industrial-700 text-slate-500 hover:text-slate-300 hover:border-industrial-600'}`}
+                        className={`py-3 px-2 rounded-xl text-xs font-bold border transition-all ${active ? 'bg-primary/20 border-primary text-primary shadow-lg shadow-blue-500/10' : 'bg-industrial-900 border-industrial-700 text-slate-500 hover:text-on-surface-variant hover:border-industrial-600'}`}
                       >
                         {day}
                       </button>
@@ -589,7 +596,7 @@ export function ClassEditor() {
             <div className="p-4 bg-industrial-900 rounded-2xl border border-industrial-700 flex items-start gap-3 mt-8">
               <Info className="text-primary mt-0.5" size={18} />
               <div className="text-xs text-slate-400 leading-relaxed">
-                <p className="font-semibold text-slate-300 mb-1">Cálculo Logístico Ativo</p>
+                <p className="font-semibold text-on-surface-variant mb-1">Cálculo Logístico Ativo</p>
                 Qualquer modificação no Nome, Data de Início, Horas/Dia ou Dias Letivos alterará automaticamente o cronograma sequencial de todas as disciplinas e a data estimada de término do curso.
               </div>
             </div>
@@ -601,7 +608,7 @@ export function ClassEditor() {
           <div className="space-y-6">
             <div className="flex justify-between items-center mb-4">
               <div>
-                <h2 className="text-lg font-bold text-white">Módulos da Turma</h2>
+                <h2 className="text-lg font-bold text-on-surface">Módulos da Turma</h2>
                 <p className="text-slate-400 text-xs mt-1">Carga Horária Total: <span className="text-primary font-bold">{totalHoursCalculated}h</span></p>
               </div>
               <button 
@@ -650,7 +657,7 @@ export function ClassEditor() {
                             type="text" 
                             value={mod.name} 
                             onChange={e => updateModule(index, 'name', e.target.value)}
-                            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-lg px-3 py-2 text-sm text-white outline-none transition-all"
+                            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-lg px-3 py-2 text-sm text-on-surface outline-none transition-all"
                           />
                         </div>
                         <div>
@@ -659,7 +666,7 @@ export function ClassEditor() {
                             type="number" 
                             value={mod.hours} 
                             onChange={e => updateModule(index, 'hours', Number(e.target.value))}
-                            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-lg px-3 py-2 text-sm text-white outline-none transition-all font-mono"
+                            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-lg px-3 py-2 text-sm text-on-surface outline-none transition-all font-mono"
                           />
                         </div>
                       </div>
@@ -687,7 +694,7 @@ export function ClassEditor() {
                       <button
                         type="button"
                         onClick={() => deleteModule(index)}
-                        className="p-2.5 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-red-400 hover:text-red-300 rounded-xl transition-all shadow-md"
+                        className="p-2.5 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-primary hover:text-primary rounded-xl transition-all shadow-md"
                         title="Deletar Módulo"
                       >
                         <Trash2 size={16} />
@@ -704,66 +711,66 @@ export function ClassEditor() {
         {/* TAB 3: Matrix Pedagogical Suggestions (MSEP) */}
         {activeTab === 'msep' && (
           <div className="space-y-6">
-            <h2 className="text-lg font-bold text-white mb-4">Matriz Pedagógica e Orientações (MSEP)</h2>
+            <h2 className="text-lg font-bold text-on-surface mb-4">Matriz Pedagógica e Orientações (MSEP)</h2>
             
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="md:col-span-2">
-                <label className="block text-sm text-slate-300 mb-2">Objetivo Geral do Curso</label>
+                <label className="block text-sm text-on-surface-variant mb-2">Objetivo Geral do Curso</label>
                 <textarea 
                   value={msep.objetivoGeral} 
                   onChange={e => setMsep({...msep, objetivoGeral: e.target.value})}
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner"
                   placeholder="Descreva o propósito principal do plano de ensino"
                 />
               </div>
 
               <div>
-                <label className="block text-sm text-slate-300 mb-2">Capacidades Básicas (Separadas por vírgula)</label>
+                <label className="block text-sm text-on-surface-variant mb-2">Capacidades Básicas (Separadas por vírgula)</label>
                 <textarea 
                   value={msep.capacidadesBasicas.join(', ')} 
                   onChange={e => setMsep({...msep, capacidadesBasicas: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})}
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
                   placeholder="Comunicação, Raciocínio, ..."
                 />
               </div>
 
               <div>
-                <label className="block text-sm text-slate-300 mb-2">Capacidades Técnicas (Separadas por vírgula)</label>
+                <label className="block text-sm text-on-surface-variant mb-2">Capacidades Técnicas (Separadas por vírgula)</label>
                 <textarea 
                   value={msep.capacidadesTecnicas.join(', ')} 
                   onChange={e => setMsep({...msep, capacidadesTecnicas: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})}
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
                   placeholder="Instalação de software, Manipulação de arrays, ..."
                 />
               </div>
 
               <div>
-                <label className="block text-sm text-slate-300 mb-2">Capacidades Socioemocionais (Separadas por vírgula)</label>
+                <label className="block text-sm text-on-surface-variant mb-2">Capacidades Socioemocionais (Separadas por vírgula)</label>
                 <textarea 
                   value={msep.capacidadesSocioemocionais.join(', ')} 
                   onChange={e => setMsep({...msep, capacidadesSocioemocionais: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})}
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
                   placeholder="Empatia, Resiliência, Autogestão, ..."
                 />
               </div>
 
               <div>
-                <label className="block text-sm text-slate-300 mb-2">Conhecimentos / Temas de Estudo (Separados por vírgula)</label>
+                <label className="block text-sm text-on-surface-variant mb-2">Conhecimentos / Temas de Estudo (Separados por vírgula)</label>
                 <textarea 
                   value={msep.conhecimentos.join(', ')} 
                   onChange={e => setMsep({...msep, conhecimentos: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})}
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
                   placeholder="Algoritmos, Loops, Estruturas Condicionais, ..."
                 />
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-sm text-slate-300 mb-2">Infraestrutura Necessária</label>
+                <label className="block text-sm text-on-surface-variant mb-2">Infraestrutura Necessária</label>
                 <input 
                   type="text" 
                   value={msep.infraestrutura} 
                   onChange={e => setMsep({...msep, infraestrutura: e.target.value})}
-                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-white outline-none transition-all shadow-inner"
+                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-on-surface outline-none transition-all shadow-inner"
                   placeholder="Ex: Laboratório de informática equipado com VS Code, projetor e NodeJS"
                 />
               </div>
@@ -774,48 +781,48 @@ export function ClassEditor() {
                 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="md:col-span-2">
-                    <label className="block text-sm text-slate-300 mb-2">Situações de Aprendizagem (Sugestão IA)</label>
+                    <label className="block text-sm text-on-surface-variant mb-2">Situações de Aprendizagem (Sugestão IA)</label>
                     <textarea 
                       value={msep.situacoesAprendizagem} 
                       onChange={e => setMsep({...msep, situacoesAprendizagem: e.target.value})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
                     />
                   </div>
 
                   <div className="md:col-span-2">
-                    <label className="block text-sm text-slate-300 mb-2">Atividades Práticas (Separadas por vírgula)</label>
+                    <label className="block text-sm text-on-surface-variant mb-2">Atividades Práticas (Separadas por vírgula)</label>
                     <textarea 
                       value={msep.atividadesPraticas.join(', ')} 
                       onChange={e => setMsep({...msep, atividadesPraticas: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-sm text-slate-300 mb-2">Estratégias de Ensino (Sugestão IA)</label>
+                    <label className="block text-sm text-on-surface-variant mb-2">Estratégias de Ensino (Sugestão IA)</label>
                     <textarea 
                       value={msep.estrategiasEnsino} 
                       onChange={e => setMsep({...msep, estrategiasEnsino: e.target.value})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-sm text-slate-300 mb-2">Critérios de Avaliação (Sugestão IA)</label>
+                    <label className="block text-sm text-on-surface-variant mb-2">Critérios de Avaliação (Sugestão IA)</label>
                     <textarea 
                       value={msep.criteriosAvaliacao} 
                       onChange={e => setMsep({...msep, criteriosAvaliacao: e.target.value})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-white h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded-xl p-3 text-on-surface h-24 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all shadow-inner text-sm"
                     />
                   </div>
 
                   <div className="md:col-span-2">
-                    <label className="block text-sm text-slate-300 mb-2">Instrumentos de Avaliação (Separados por vírgula)</label>
+                    <label className="block text-sm text-on-surface-variant mb-2">Instrumentos de Avaliação (Separados por vírgula)</label>
                     <input 
                       type="text" 
                       value={msep.instrumentosAvaliacao.join(', ')} 
                       onChange={e => setMsep({...msep, instrumentosAvaliacao: e.target.value.split(',').map(s => s.trim()).filter(Boolean)})}
-                      className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-white outline-none transition-all shadow-inner text-sm"
+                      className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-on-surface outline-none transition-all shadow-inner text-sm"
                     />
                   </div>
                 </div>
@@ -828,12 +835,12 @@ export function ClassEditor() {
         {activeTab === 'schedule' && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg font-bold text-white">Cronograma Interativo e Customização de Datas</h2>
+              <h2 className="text-lg font-bold text-on-surface">Cronograma Interativo e Customização de Datas</h2>
               <p className="text-slate-400 text-xs mt-1">Clique em qualquer dia do calendário para forçar feriados, aulas extras ou registrar anotações específicas do dia.</p>
             </div>
 
             {calculationError && (
-              <div className="bg-red-500/10 border border-red-500/50 text-red-400 p-4 rounded-xl flex items-start gap-3">
+              <div className="bg-red-500/10 border border-red-500/50 text-primary p-4 rounded-xl flex items-start gap-3">
                 <AlertTriangle className="mt-0.5 flex-shrink-0" size={20} />
                 <div>
                   <p className="font-bold">Erro no Cálculo de Cronograma</p>
@@ -855,7 +862,7 @@ export function ClassEditor() {
                           <span className="text-[10px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded uppercase tracking-wider">Módulo {i + 1}</span>
                           <span className="text-xs font-mono text-slate-500">{m.classDates.length * hoursPerDay}h</span>
                         </div>
-                        <h4 className="text-sm font-bold text-white truncate">{m.moduleName}</h4>
+                        <h4 className="text-sm font-bold text-on-surface truncate">{m.moduleName}</h4>
                         <div className="flex items-center gap-3 text-[10px] text-slate-400 mt-2">
                           <span>Início: {m.startDate ? format(parseISO(m.startDate), 'dd/MM/yy') : '--/--'}</span>
                           <ChevronRight size={10} className="text-slate-700" />
@@ -907,7 +914,7 @@ export function ClassEditor() {
                             <div className="flex items-center gap-4 flex-1 overflow-hidden">
                               {/* Date badge */}
                               <div className="flex flex-col items-center justify-center min-w-[44px] h-12 rounded-xl bg-industrial-900 border border-industrial-700">
-                                <span className="text-sm font-bold text-white">{format(date, 'dd')}</span>
+                                <span className="text-sm font-bold text-on-surface">{format(date, 'dd')}</span>
                                 <span className="text-[8px] uppercase text-slate-500">{format(date, 'EEE', { locale: ptBR })}</span>
                               </div>
 
@@ -927,7 +934,7 @@ export function ClassEditor() {
                                   {day.note ? (
                                     <span className="text-xs text-accent font-medium leading-relaxed truncate">{day.note}</span>
                                   ) : day.type === 'class' ? (
-                                    <span className="text-xs text-slate-300 font-medium truncate">
+                                    <span className="text-xs text-on-surface-variant font-medium truncate">
                                       Aula do curso ({hoursPerDay}h letivas)
                                     </span>
                                   ) : (
@@ -937,7 +944,7 @@ export function ClassEditor() {
                               </div>
                             </div>
 
-                            <button className="p-2 hover:bg-industrial-700 rounded-lg text-slate-500 hover:text-slate-300 transition-colors ml-4">
+                            <button className="p-2 hover:bg-industrial-700 rounded-lg text-slate-500 hover:text-on-surface-variant transition-colors ml-4">
                               <Edit3 size={14} />
                             </button>
                           </div>
@@ -962,7 +969,7 @@ export function ClassEditor() {
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent"></div>
 
             <div className="mb-6">
-              <h3 className="text-lg font-bold text-white">Editar Dia no Cronograma</h3>
+              <h3 className="text-lg font-bold text-on-surface">Editar Dia no Cronograma</h3>
               <p className="text-slate-400 text-xs mt-1">Data: <span className="text-primary font-bold">{format(parseISO(editingDay.dateStr), 'dd/MM/yyyy')} ({format(parseISO(editingDay.dateStr), 'EEEE', { locale: ptBR })})</span></p>
             </div>
 
@@ -972,7 +979,7 @@ export function ClassEditor() {
                 <select 
                   value={editingDay.type}
                   onChange={e => setEditingDay({ ...editingDay, type: e.target.value as 'default' | 'class' | 'holiday' | 'off-day' | 'weekend' })}
-                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-white outline-none transition-all cursor-pointer"
+                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 text-on-surface outline-none transition-all cursor-pointer"
                 >
                   <option value="default">Padrão (Seguir logística da turma)</option>
                   <option value="class">Dia de Aula (Forçar dia letivo)</option>
@@ -988,7 +995,7 @@ export function ClassEditor() {
                   value={editingDay.note}
                   onChange={e => setEditingDay({ ...editingDay, note: e.target.value })}
                   placeholder="Ex: Prova final, Visita técnica, Palestra..."
-                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl p-3 text-white h-24 outline-none transition-all resize-none shadow-inner"
+                  className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl p-3 text-on-surface h-24 outline-none transition-all resize-none shadow-inner"
                 />
               </div>
             </div>
@@ -1020,12 +1027,12 @@ export function ClassEditor() {
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent"></div>
 
             <div className="mb-6">
-              <h3 className="text-xl font-extrabold text-white flex items-center gap-2">
+              <h3 className="text-xl font-extrabold text-on-surface flex items-center gap-2">
                 <Sparkles size={20} className="text-primary animate-pulse" />
                 Vincular a Semestres / Distribuir Componente
               </h3>
               <p className="text-slate-400 text-xs mt-1">
-                Duplique o componente <span className="text-white font-semibold">"{modules[precedenceModal.moduleIndex].name}"</span> em múltiplos semestres e organize seus conhecimentos usando IA.
+                Duplique o componente <span className="text-on-surface font-semibold">"{modules[precedenceModal.moduleIndex].name}"</span> em múltiplos semestres e organize seus conhecimentos usando IA.
               </p>
             </div>
 
@@ -1051,13 +1058,13 @@ export function ClassEditor() {
                         value={name}
                         onChange={e => handleUpdateSemesterNameInput(idx, e.target.value)}
                         placeholder={`Módulo do ${idx + 1}º Semestre`}
-                        className="flex-1 bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-3 py-2 text-sm text-white outline-none transition-all"
+                        className="flex-1 bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-3 py-2 text-sm text-on-surface outline-none transition-all"
                       />
                       {precedenceModal.targetModuleNames.length > 2 && (
                         <button
                           type="button"
                           onClick={() => handleRemoveSemesterInput(idx)}
-                          className="p-2 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-red-400 rounded-lg transition-all"
+                          className="p-2 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-primary rounded-lg transition-all"
                         >
                           <Trash2 size={12} />
                         </button>
@@ -1077,7 +1084,7 @@ export function ClassEditor() {
                     <p className="text-xs text-slate-500 italic">Sem conhecimentos cadastrados neste módulo.</p>
                   ) : (
                     precedenceModal.currentKnowledge.map((k, i) => (
-                      <span key={i} className="text-[10px] text-slate-300 bg-industrial-800 border border-industrial-700 px-2.5 py-1 rounded-lg">
+                      <span key={i} className="text-[10px] text-on-surface-variant bg-industrial-800 border border-industrial-700 px-2.5 py-1 rounded-lg">
                         {k}
                       </span>
                     ))
@@ -1116,7 +1123,7 @@ export function ClassEditor() {
                     {precedenceModal.allocations.map((alloc, idx) => (
                       <div key={idx} className="bg-industrial-900 border border-industrial-700/60 p-4 rounded-xl space-y-2">
                         <div className="flex justify-between items-center">
-                          <span className="text-xs font-bold text-white">{alloc.moduleName}</span>
+                          <span className="text-xs font-bold text-on-surface">{alloc.moduleName}</span>
                           <span className="text-[9px] font-mono text-slate-400 bg-industrial-800 px-1.5 py-0.5 rounded">
                             {alloc.knowledge.length} tópicos
                           </span>
@@ -1128,7 +1135,7 @@ export function ClassEditor() {
                         )}
                         <div className="flex flex-wrap gap-1 mt-1">
                           {alloc.knowledge.map((k, i) => (
-                            <span key={i} className="text-[9px] text-slate-200 bg-industrial-800 px-2 py-0.5 rounded">
+                            <span key={i} className="text-[9px] text-on-surface bg-industrial-800 px-2 py-0.5 rounded">
                               {k}
                             </span>
                           ))}

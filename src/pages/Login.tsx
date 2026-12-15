@@ -1,3 +1,4 @@
+import { AppIcon } from '../components/ui/AppIcon';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -13,7 +14,7 @@ import {
   buildPreRegistrationMailtoForAdmin,
   sendPreRegistrationEmailToAdmin,
 } from '../services/roleService';
-import { showToast } from '../components/ui/Toast';
+import { showToast } from '../components/ui/toastBus';
 
 export function Login() {
   const [mode, setMode] = useState<'login' | 'signup' | 'pending'>('login');
@@ -132,9 +133,10 @@ export function Login() {
       });
       setMode('pending');
       showToast('Pré-cadastro enviado para aprovação do Administrador!', 'info');
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setError(err?.message || 'Erro ao enviar pré-cadastro. Verifique se o e-mail já está em uso.');
+      const message = err instanceof Error ? err.message : '';
+      setError(message || 'Erro ao enviar pré-cadastro. Verifique se o e-mail já está em uso.');
     } finally {
       setLoading(false);
     }
@@ -148,7 +150,7 @@ export function Login() {
           <div className="space-y-5">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed text-primary font-label-sm font-bold uppercase tracking-wider">
-                <span className="material-symbols-outlined text-[14px]">verified</span>
+                <AppIcon name="verified" className="text-[14px]" />
                 Unidade Central
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
@@ -182,7 +184,7 @@ export function Login() {
                 { icon: 'qr_code_2', text: 'Chamada Inteligente por QR Code e Diário Digital' },
               ].map((feat, i) => (
                 <div key={i} className="flex items-center gap-2.5 p-2.5 rounded-lg bg-surface-container-lowest border border-outline-variant/25">
-                  <span className="material-symbols-outlined text-tertiary text-[1.15rem]">{feat.icon}</span>
+                  <AppIcon name={feat.icon} className="text-tertiary text-[1.15rem]" />
                   <span className="font-body-sm text-on-surface font-medium">{feat.text}</span>
                 </div>
               ))}
@@ -194,7 +196,7 @@ export function Login() {
               Governança &amp; Administração Única
             </span>
             <div className="flex items-center gap-1.5 mt-1 font-label-md text-primary font-bold">
-              <span className="material-symbols-outlined text-[16px]">shield_person</span>
+              <AppIcon name="shield_person" className="text-[16px]" />
               <span>{SUPER_ADMIN_EMAIL}</span>
             </div>
           </div>
@@ -216,7 +218,7 @@ export function Login() {
                     : 'text-secondary hover:text-on-surface'
                 }`}
               >
-                <span className="material-symbols-outlined text-[1.1rem]">login</span>
+                <AppIcon name="login" className="text-[1.1rem]" />
                 Entrar no Sistema
               </button>
               <button
@@ -231,7 +233,7 @@ export function Login() {
                     : 'text-secondary hover:text-on-surface'
                 }`}
               >
-                <span className="material-symbols-outlined text-[1.1rem]">person_add</span>
+                <AppIcon name="person_add" className="text-[1.1rem]" />
                 Pré-Cadastro Docente
               </button>
             </div>
@@ -239,7 +241,7 @@ export function Login() {
 
           {error && (
             <div className="bg-error-container text-on-error-container p-3 rounded-lg font-body-sm text-center mb-5 flex items-center justify-center gap-2 font-semibold">
-              <span className="material-symbols-outlined text-[1.1rem]">error</span>
+              <AppIcon name="error" className="text-[1.1rem]" />
               <span>{error}</span>
             </div>
           )}
@@ -286,7 +288,7 @@ export function Login() {
                 disabled={loading}
                 className="w-full py-2.5 px-5 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md font-bold transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer mt-2"
               >
-                <span className="material-symbols-outlined text-[1.125rem]">login</span>
+                <AppIcon name="login" className="text-[1.125rem]" />
                 <span>{loading ? 'Autenticando...' : 'Entrar na Plataforma'}</span>
               </button>
             </form>
@@ -374,7 +376,7 @@ export function Login() {
                 disabled={loading}
                 className="w-full py-2.5 px-5 rounded-lg bg-inverse-surface hover:bg-on-background text-inverse-on-surface font-label-md font-bold transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer mt-2"
               >
-                <span className="material-symbols-outlined text-[1.125rem]">how_to_reg</span>
+                <AppIcon name="how_to_reg" className="text-[1.125rem]" />
                 <span>{loading ? 'Enviando...' : 'Enviar Pré-Cadastro para Aprovação'}</span>
               </button>
             </form>
@@ -383,7 +385,7 @@ export function Login() {
           {mode === 'pending' && pendingUser && (
             <div className="space-y-4 text-center">
               <div className="w-12 h-12 mx-auto rounded-lg bg-tertiary-fixed text-on-tertiary-fixed flex items-center justify-center">
-                <span className="material-symbols-outlined text-[1.5rem]">schedule</span>
+                <AppIcon name="schedule" className="text-[1.5rem]" />
               </div>
 
               <div className="space-y-1">
@@ -410,7 +412,7 @@ export function Login() {
                   }}
                   className="w-full py-2.5 px-4 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
                 >
-                  <span className="material-symbols-outlined text-[1.1rem]">mail</span>
+                  <AppIcon name="mail" className="text-[1.1rem]" />
                   Confirmar Solicitação por E-mail ao Admin
                 </a>
 
@@ -419,7 +421,7 @@ export function Login() {
                   onClick={() => setMode('login')}
                   className="w-full py-2 px-4 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-[1rem]">arrow_back</span>
+                  <AppIcon name="arrow_back" className="text-[1rem]" />
                   Voltar para Tela de Login
                 </button>
               </div>

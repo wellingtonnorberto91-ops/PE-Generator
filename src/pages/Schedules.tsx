@@ -1,10 +1,13 @@
+import { AppIcon } from '../components/ui/AppIcon';
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { db, canUserViewPlan, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
-import { collection, getDocs, query, orderBy, where, doc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
+import { db, isFirestoreReady, canUserViewPlan, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { orderBy, where, doc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
-import { calculateDetailedSchedule } from '../features/calendar/engine';
-import { exportScheduleGanttToExcel } from '../features/export/excelExport';
-import { showToast } from '../components/ui/Toast';
+import { calculateDetailedSchedule } from '../utils/scheduleEngine';
+import { fetchScopedDocs, withOwnerMetadata } from '../services/firestoreAccess';
+import { showToast } from '../components/ui/toastBus';
+import type { DidacticStrategy, ModuleTeachingPlan } from '../features/ai-core/gemini';
+import type { FormativaDoc, FormativaTableRow, Holiday, CalendarNote } from '../types';
 import { Calendar, FileDown, FileSpreadsheet, QrCode, Play, Square, CheckCircle, RefreshCw, Users, ShieldAlert, AlertTriangle, X, Save } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -16,7 +19,7 @@ interface Module {
   conhecimentos?: string[];
   technicalCapabilities?: string[];
   capacidadesTecnicas?: string[];
-  teachingPlan?: any;
+  teachingPlan?: ModuleTeachingPlan;
 }
 
 interface MSEP {
@@ -46,17 +49,6 @@ interface TeachingPlan {
   scheduleOverrides?: Record<string, { type?: 'class' | 'holiday' | 'off-day' | 'weekend'; note?: string }>;
 }
 
-interface Holiday {
-  date: string;
-  description: string;
-}
-
-interface CalendarNote {
-  id?: string;
-  date: string;
-  description: string;
-}
-
 interface Student {
   id: string;
   name: string;
@@ -76,45 +68,45 @@ export function Schedules() {
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [selectedModuleIndex, setSelectedModuleIndex] = useState<number>(0);
   const [loading, setLoading] = useState(true);
-  const [activeAssessment, setActiveAssessment] = useState<any>(null);
+  const [loadedAssessment, setLoadedAssessment] = useState<FormativaDoc | null>(null);
   const [loadingAssessment, setLoadingAssessment] = useState(false);
-
-  // Reset selectedModuleIndex when active plan changes
-  useEffect(() => {
-    setSelectedModuleIndex(0);
-  }, [selectedPlanId]);
 
   const selectedPlan = plans.find(p => p.id === selectedPlanId);
   const activeModule = selectedPlan?.modules?.[selectedModuleIndex];
+  const activeAssessment =
+    loadedAssessment &&
+    selectedPlanId &&
+    activeModule &&
+    loadedAssessment.planId === selectedPlanId &&
+    loadedAssessment.unitName === activeModule.name
+      ? loadedAssessment
+      : null;
 
-  // Fetch corresponding assessments_formativa when module selection changes
+  // Fetch corresponding assessments_formativa when module selection changes (RBAC scoped)
   useEffect(() => {
-    if (!selectedPlanId || !activeModule) {
-      setActiveAssessment(null);
-      return;
-    }
+    if (!selectedPlanId || !activeModule || access.loading) return;
+    let active = true;
     const fetchAssessment = async () => {
       setLoadingAssessment(true);
       try {
-        const q = query(
-          collection(db, 'assessments_formativa'),
+        const docs = await fetchScopedDocs<Omit<FormativaDoc, 'id'>>('assessments_formativa', access, [
           where('planId', '==', selectedPlanId),
-          where('unitName', '==', activeModule.name)
-        );
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-          docs.sort((a: any, b: any) => {
-            const dateA = a.createdAt?.seconds || 0;
-            const dateB = b.createdAt?.seconds || 0;
-            return dateB - dateA;
+          where('unitName', '==', activeModule.name),
+        ]);
+        if (!active) return;
+        if (docs.length > 0) {
+          docs.sort((a, b) => {
+            const secA = a.createdAt && 'seconds' in a.createdAt ? (a.createdAt.seconds || 0) : 0;
+            const secB = b.createdAt && 'seconds' in b.createdAt ? (b.createdAt.seconds || 0) : 0;
+            return secB - secA;
           });
-          setActiveAssessment(docs[0]);
+          setLoadedAssessment(docs[0]);
         } else if (activeModule.teachingPlan) {
           const tp = activeModule.teachingPlan;
           const caps = tp.competencias?.capacidadesTecnicas || activeModule.technicalCapabilities || activeModule.capacidadesTecnicas || [];
           const criterios = tp.avaliacaoFormativa?.criterios || [];
-          setActiveAssessment({
+          setLoadedAssessment({
+            id: `derived_${selectedPlanId}_${activeModule.name}`,
             planId: selectedPlanId,
             unitName: activeModule.name,
             learningContext: tp.situacaoAprendizagem?.contexto || '',
@@ -128,17 +120,18 @@ export function Schedules() {
             })),
           });
         } else {
-          setActiveAssessment(null);
+          setLoadedAssessment(null);
         }
       } catch (e) {
         console.error("Erro ao buscar plano de ensino formativa", e);
-        setActiveAssessment(null);
+        if (active) setLoadedAssessment(null);
       } finally {
-        setLoadingAssessment(false);
+        if (active) setLoadingAssessment(false);
       }
     };
-    fetchAssessment();
-  }, [selectedPlanId, selectedModuleIndex, activeModule]);
+    void fetchAssessment();
+    return () => { active = false; };
+  }, [selectedPlanId, selectedModuleIndex, activeModule, access]);
 
   // UI Tabs & Interactive States
   const [activeTab, setActiveTab] = useState<'cronograma' | 'chamada'>('cronograma');
@@ -183,6 +176,7 @@ export function Schedules() {
         }
       };
 
+      if (!isFirestoreReady() || !db) return;
       const planRef = doc(db, 'teaching_plans', selectedPlan.id);
       await updateDoc(planRef, {
         scheduleOverrides: updatedOverrides
@@ -211,6 +205,7 @@ export function Schedules() {
       const updatedOverrides = { ...(selectedPlan.scheduleOverrides || {}) };
       delete updatedOverrides[activeOverrideDate];
 
+      if (!isFirestoreReady() || !db) return;
       const planRef = doc(db, 'teaching_plans', selectedPlan.id);
       await updateDoc(planRef, {
         scheduleOverrides: updatedOverrides
@@ -235,62 +230,54 @@ export function Schedules() {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const studentSimRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Fetch initial plans, holidays, and calendar notes
+  // Fetch initial plans, holidays, and calendar notes (RBAC scoped)
   useEffect(() => {
+    if (access.loading) return;
+    let active = true;
     const fetchData = async () => {
       try {
-        const plansQuery = query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'));
-        const plansSnapshot = await getDocs(plansQuery);
-        const plansData: TeachingPlan[] = [];
-        plansSnapshot.forEach((doc) => {
-          plansData.push({ id: doc.id, ...doc.data() } as TeachingPlan);
-        });
+        const [plansData, holidaysData, notesData] = await Promise.all([
+          fetchScopedDocs<Omit<TeachingPlan, 'id'>>('teaching_plans', access, [orderBy('startDate', 'desc')]),
+          fetchScopedDocs<Holiday>('calendars', access),
+          fetchScopedDocs<CalendarNote>('calendar_notes', access),
+        ]);
+        if (!active) return;
         setPlans(plansData);
         if (plansData.length > 0) setSelectedPlanId(plansData[0].id);
-
-        const holidaysSnapshot = await getDocs(collection(db, 'calendars'));
-        const holidaysData: Holiday[] = [];
-        holidaysSnapshot.forEach((doc) => {
-          holidaysData.push(doc.data() as Holiday);
-        });
         setHolidays(holidaysData);
-
-        const notesSnapshot = await getDocs(collection(db, 'calendar_notes'));
-        const notesData: CalendarNote[] = [];
-        notesSnapshot.forEach((doc) => {
-          notesData.push(doc.data() as CalendarNote);
-        });
         setCalendarNotes(notesData);
       } catch (error) {
         console.error("Erro ao carregar dados de cronograma", error);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
-    fetchData();
-  }, []);
+    void fetchData();
+    return () => { active = false; };
+  }, [access]);
 
-  // Fetch Class Students when selected class changes
+  // Fetch Class Students when selected class changes (RBAC scoped)
   useEffect(() => {
-    if (!selectedPlanId) return;
+    if (!selectedPlanId || access.loading) return;
+    let active = true;
     const fetchClassStudents = async () => {
       try {
-        const q = query(collection(db, 'students'), where('classId', '==', selectedPlanId));
-        const snap = await getDocs(q);
-        const data: Student[] = [];
-        snap.forEach(d => data.push({ id: d.id, ...d.data() } as Student));
+        const data = await fetchScopedDocs<Omit<Student, 'id'>>('students', access, [
+          where('classId', '==', selectedPlanId),
+        ]);
+        if (!active) return;
         data.sort((a, b) => a.name.localeCompare(b.name));
         setStudents(data);
-        // Reset present list
         setPresentList([]);
         setChamadaAtiva(false);
       } catch (e) {
         console.error("Erro ao buscar alunos da turma", e);
       }
     };
-    fetchClassStudents();
-  }, [selectedPlanId]);
+    void fetchClassStudents();
+    return () => { active = false; };
+  }, [selectedPlanId, access]);
 
   // QR Code Dynamics
   useEffect(() => {
@@ -329,7 +316,6 @@ export function Schedules() {
     } else {
       if (timerRef.current) clearInterval(timerRef.current);
       if (studentSimRef.current) clearInterval(studentSimRef.current);
-      setCountdown(10);
     }
 
     return () => {
@@ -375,19 +361,18 @@ export function Schedules() {
   const scheduledModule = schedule?.modules[selectedModuleIndex];
   const activeModuleDates = scheduledModule ? scheduledModule.classDates : [];
   const totalClasses = activeModuleDates.length;
+  const effectiveAttendanceDate =
+    selectedAttendanceDate && activeModuleDates.includes(selectedAttendanceDate)
+      ? selectedAttendanceDate
+      : activeModuleDates[0] || '';
 
   useEffect(() => {
-    if (activeModuleDates.length > 0 && (!selectedAttendanceDate || !activeModuleDates.includes(selectedAttendanceDate))) {
-      setSelectedAttendanceDate(activeModuleDates[0]);
-    }
-  }, [activeModuleDates, selectedAttendanceDate]);
-
-  useEffect(() => {
-    if (!selectedPlanId || !selectedAttendanceDate) return;
+    if (!selectedPlanId || !effectiveAttendanceDate || !isFirestoreReady() || !db) return;
+    const firestore = db;
     const loadAttendance = async () => {
       try {
-        const recordId = `${selectedPlanId}_mod_${selectedModuleIndex}_${selectedAttendanceDate}`;
-        const snap = await getDoc(doc(db, 'attendance_records', recordId));
+        const recordId = `${selectedPlanId}_mod_${selectedModuleIndex}_${effectiveAttendanceDate}`;
+        const snap = await getDoc(doc(firestore, 'attendance_records', recordId));
         if (snap.exists()) {
           const d = snap.data();
           setPresentList(d.presentStudentNames || []);
@@ -398,8 +383,8 @@ export function Schedules() {
         console.error('Erro ao buscar registro de chamada:', e);
       }
     };
-    loadAttendance();
-  }, [selectedPlanId, selectedModuleIndex, selectedAttendanceDate]);
+    void loadAttendance();
+  }, [selectedPlanId, selectedModuleIndex, effectiveAttendanceDate]);
 
   const handleToggleStudentPresence = (studentName: string) => {
     setPresentList(prev =>
@@ -408,29 +393,41 @@ export function Schedules() {
   };
 
   const handleSaveAttendance = async () => {
-    if (!selectedPlanId || !selectedAttendanceDate) {
+    if (!selectedPlanId || !effectiveAttendanceDate) {
       showToast('Selecione uma data de aula válida para salvar a chamada.', 'error');
       return;
     }
     setSavingAttendance(true);
     try {
-      const recordId = `${selectedPlanId}_mod_${selectedModuleIndex}_${selectedAttendanceDate}`;
+      const recordId = `${selectedPlanId}_mod_${selectedModuleIndex}_${effectiveAttendanceDate}`;
       const presentStudentIds = students
         .filter(s => presentList.includes(s.name))
         .map(s => s.id);
 
-      await setDoc(doc(db, 'attendance_records', recordId), {
-        classId: selectedPlanId,
-        moduleIndex: selectedModuleIndex,
-        moduleName: activeModule?.name || '',
-        date: selectedAttendanceDate,
-        presentStudentIds,
-        presentStudentNames: presentList,
-        totalStudents: students.length,
-        updatedAt: new Date(),
-      });
+      if (!isFirestoreReady() || !db) {
+        showToast('Modo local sem Firebase configurado.', 'info');
+        return;
+      }
+
+      await setDoc(
+        doc(db, 'attendance_records', recordId),
+        withOwnerMetadata(
+          {
+            classId: selectedPlanId,
+            moduleIndex: selectedModuleIndex,
+            moduleName: activeModule?.name || '',
+            date: effectiveAttendanceDate,
+            presentStudentIds,
+            presentStudentNames: presentList,
+            totalStudents: students.length,
+            updatedAt: new Date(),
+          },
+          access
+        )
+      );
       setChamadaAtiva(false);
-      showToast(`Frequência do dia ${format(parseISO(selectedAttendanceDate), 'dd/MM/yyyy')} gravada no Firestore!`, 'success');
+      setCountdown(10);
+      showToast(`Frequência do dia ${format(parseISO(effectiveAttendanceDate), 'dd/MM/yyyy')} gravada no Firestore!`, 'success');
     } catch (e) {
       console.error(e);
       showToast('Erro ao gravar frequência no Firestore.', 'error');
@@ -445,8 +442,8 @@ export function Schedules() {
     ? [...knowledgeList] 
     : ['Fundamentos de Fabricação Mecânica', 'Estratégias de Processos', 'Segurança em Máquinas e Operações'];
 
-  let introCount = totalClasses > 0 ? 1 : 0;
-  let discussaoCount = totalClasses > 2 ? 1 : 0;
+  const introCount = totalClasses > 0 ? 1 : 0;
+  const discussaoCount = totalClasses > 2 ? 1 : 0;
   let somativaCount = 0;
   if (totalClasses > 3) {
     somativaCount = totalClasses >= 8 ? 4 : Math.max(1, Math.floor(totalClasses * 0.2));
@@ -504,7 +501,7 @@ export function Schedules() {
 
   // 3. Didactic Strategy Blocks or Knowledge Rows (Green Bars)
   if (activeAssessment?.planejamentoDidatico && activeAssessment.planejamentoDidatico.length > 0) {
-    activeAssessment.planejamentoDidatico.forEach((block: any) => {
+    (activeAssessment.planejamentoDidatico as DidacticStrategy[]).forEach((block) => {
       const blockHours = block.cargaHoraria || 4;
       const hoursPerDay = selectedPlan ? selectedPlan.hoursPerDay : 4;
       const numClassesForBlock = Math.max(1, Math.ceil(blockHours / hoursPerDay));
@@ -610,7 +607,7 @@ export function Schedules() {
         <div className="flex flex-col gap-space-xs">
           <div className="flex items-center gap-space-sm">
             <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
-              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              <AppIcon name="verified" className="text-[0.875rem]" />
               Logística &amp; Diário de Classe
             </span>
             <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
@@ -631,12 +628,21 @@ export function Schedules() {
             <label className="font-label-sm text-secondary uppercase tracking-wider">Selecionar Turma</label>
             <select 
               value={selectedPlanId}
-              onChange={(e) => setSelectedPlanId(e.target.value)}
+              onChange={(e) => {
+                setSelectedPlanId(e.target.value);
+                setSelectedModuleIndex(0);
+              }}
               className="h-10 px-3 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg focus:border-primary block w-full outline-none transition-all cursor-pointer"
             >
-              {plans.map(plan => (
-                <option key={plan.id} value={plan.id}>{plan.name}</option>
-              ))}
+              {plans.length === 0 ? (
+                <option value="" disabled>
+                  Nenhuma turma cadastrada
+                </option>
+              ) : (
+                plans.map(plan => (
+                  <option key={plan.id} value={plan.id}>{plan.name}</option>
+                ))
+              )}
             </select>
           </div>
 
@@ -667,7 +673,7 @@ export function Schedules() {
               : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
           }`}
         >
-          <span className="material-symbols-outlined text-[1.1rem]">timeline</span>
+          <AppIcon name="timeline" className="text-[1.1rem]" />
           Linha do Tempo Pedagógica
         </button>
         <button
@@ -678,7 +684,7 @@ export function Schedules() {
               : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
           }`}
         >
-          <span className="material-symbols-outlined text-[1.1rem]">qr_code_scanner</span>
+          <AppIcon name="qr_code_scanner" className="text-[1.1rem]" />
           Chamada Inteligente (QR Code)
         </button>
       </div>
@@ -701,12 +707,12 @@ export function Schedules() {
               <div className="p-4 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-full">
                 <ShieldAlert size={36} className="animate-pulse" />
               </div>
-              <h2 className="text-base font-bold text-white uppercase tracking-wider">Cronograma Não Disponível</h2>
+              <h2 className="text-base font-bold text-on-surface uppercase tracking-wider">Cronograma Não Disponível</h2>
               <p className="text-slate-400 text-xs max-w-md mx-auto leading-relaxed">
                 Este cronograma só pode ser visualizado após a criação do respectivo Plano de Ensino.
               </p>
               <p className="text-slate-500 text-[11px]">
-                Por favor, acesse a aba <strong className="text-slate-300">"Unidades Curriculares"</strong>, selecione este módulo e clique em <strong className="text-primary">"Gerar Plano por IA"</strong>.
+                Por favor, acesse a aba <strong className="text-on-surface-variant">"Unidades Curriculares"</strong>, selecione este módulo e clique em <strong className="text-primary">"Gerar Plano por IA"</strong>.
               </p>
             </div>
           ) : (
@@ -717,9 +723,9 @@ export function Schedules() {
                 <div className="bg-red-500/10 border border-red-500/30 p-4 rounded-xl flex items-start gap-3 animate-pulse">
                   <ShieldAlert className="text-red-500 shrink-0 mt-0.5" size={20} />
                   <div>
-                    <h3 className="text-sm font-bold text-red-400">Gargalo Logístico Detectado (IA Sentry)</h3>
-                    <p className="text-xs text-slate-300 mt-1">
-                      O cronograma recalibrado (Término estendido para <span className="text-red-400 font-bold">{collision.endDate}</span>) excede o limite letivo do semestre letivo (Total: {collision.currentDays} dias).
+                    <h3 className="text-sm font-bold text-primary">Gargalo Logístico Detectado (IA Sentry)</h3>
+                    <p className="text-xs text-on-surface-variant mt-1">
+                      O cronograma recalibrado (Término estendido para <span className="text-primary font-bold">{collision.endDate}</span>) excede o limite letivo do semestre letivo (Total: {collision.currentDays} dias).
                     </p>
                     <div className="flex gap-2 mt-2">
                       <button 
@@ -736,21 +742,21 @@ export function Schedules() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-industrial-800 p-5 rounded-xl border border-industrial-700 mb-4 print:hidden">
                 <div className="md:col-span-2 space-y-3">
                   <div>
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">{activeModule?.name || 'Unidade Curricular'}</h3>
+                    <h3 className="text-sm font-bold text-on-surface uppercase tracking-wider">{activeModule?.name || 'Unidade Curricular'}</h3>
                     <p className="text-xs text-slate-400 mt-1 font-mono">Carga Horária: {totalClasses * selectedPlan.hoursPerDay}h • {totalClasses} Aulas ({selectedPlan.hoursPerDay}h/dia)</p>
                   </div>
 
                   {activeAssessment?.learningContext && (
                     <div className="bg-industrial-900/40 p-2.5 rounded-lg border border-industrial-750">
                       <div className="text-[9px] font-bold text-primary uppercase tracking-widest mb-1 font-mono">Situação de Aprendizagem (Contexto MSEP)</div>
-                      <p className="text-xs text-slate-300 italic">"{activeAssessment.learningContext}"</p>
+                      <p className="text-xs text-on-surface-variant italic">"{activeAssessment.learningContext}"</p>
                     </div>
                   )}
 
                   {activeAssessment?.capabilities && activeAssessment.capabilities.length > 0 && (
                     <div className="bg-industrial-900/40 p-2.5 rounded-lg border border-industrial-750">
                       <div className="text-[9px] font-bold text-amber-500 uppercase tracking-widest mb-1.5 font-mono">Capacidades Técnicas Relacionadas</div>
-                      <ul className="list-disc list-inside text-xs text-slate-300 space-y-0.5 font-sans">
+                      <ul className="list-disc list-inside text-xs text-on-surface-variant space-y-0.5 font-sans">
                         {activeAssessment.capabilities.map((cap: string, idx: number) => (
                           <li key={idx}>{cap}</li>
                         ))}
@@ -761,7 +767,7 @@ export function Schedules() {
                   {selectedPlan.msep?.estrategiasEnsino && (
                     <div className="bg-industrial-900/40 p-2.5 rounded-lg border border-industrial-750">
                       <div className="text-[9px] font-bold text-emerald-500 uppercase tracking-widest mb-1 font-mono">Estratégias de Ensino</div>
-                      <p className="text-xs text-slate-300">{selectedPlan.msep.estrategiasEnsino}</p>
+                      <p className="text-xs text-on-surface-variant">{selectedPlan.msep.estrategiasEnsino}</p>
                     </div>
                   )}
                 </div>
@@ -770,6 +776,7 @@ export function Schedules() {
                     type="button"
                     onClick={async () => {
                       try {
+                        const { exportScheduleGanttToExcel } = await import('../features/export/excelExport');
                         await exportScheduleGanttToExcel({
                           className: selectedPlan.name,
                           moduleName: activeModule?.name || 'Unidade_Curricular',
@@ -783,7 +790,7 @@ export function Schedules() {
                         showToast('Erro ao exportar planilha do cronograma.', 'error');
                       }
                     }}
-                    className="px-4 py-2.5 bg-industrial-900 border border-emerald-500/30 hover:bg-emerald-500/10 text-emerald-400 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer"
+                    className="px-4 py-2.5 bg-industrial-900 border border-emerald-500/30 hover:bg-emerald-500/10 text-emerald-700 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md cursor-pointer"
                   >
                     <FileSpreadsheet size={14} />
                     Exportar Excel (.xlsx)
@@ -812,7 +819,7 @@ export function Schedules() {
                           </th>
                         ))}
                       </tr>
-                      <tr className="bg-industrial-850 text-slate-300 font-mono border-b border-industrial-700">
+                      <tr className="bg-industrial-850 text-on-surface-variant font-mono border-b border-industrial-700">
                         <th className="p-2 border-r border-industrial-700 text-right text-[10px]">DIAS &gt;&gt;&gt;&gt;&gt;</th>
                         <th className="p-2 border-r border-industrial-700"></th>
                         {activeModuleDates.map((d, i) => {
@@ -822,11 +829,11 @@ export function Schedules() {
                           let overrideBg = '';
                           if (override) {
                             if (override.type === 'holiday') {
-                              overrideBg = 'bg-amber-600/40 text-amber-300 font-bold';
+                              overrideBg = 'bg-amber-600/40 text-tertiary font-bold';
                             } else if (override.type === 'off-day') {
                               overrideBg = 'bg-red-600/45 text-red-350 font-bold';
                             } else if (override.type === 'class') {
-                              overrideBg = 'bg-emerald-600/40 text-emerald-300 font-bold';
+                              overrideBg = 'bg-emerald-600/40 text-emerald-700 font-bold';
                             }
                           }
 
@@ -847,7 +854,7 @@ export function Schedules() {
                             <th 
                               key={i} 
                               onClick={() => handleOpenOverrideModal(d)}
-                              className={`p-1 border-r border-industrial-700 text-center text-[10px] min-w-[24px] cursor-pointer hover:bg-industrial-700 hover:text-white transition-colors relative group select-none ${overrideBg}`}
+                              className={`p-1 border-r border-industrial-700 text-center text-[10px] min-w-[24px] cursor-pointer hover:bg-industrial-700 hover:text-on-surface transition-colors relative group select-none ${overrideBg}`}
                               title={titleText}
                             >
                               {format(parseISO(d), 'dd')}
@@ -878,7 +885,7 @@ export function Schedules() {
                     <tbody>
                       {gridRows.map((row, rIdx) => (
                         <tr key={rIdx} className="border-b border-industrial-750 hover:bg-industrial-800/30 transition-colors">
-                          <td className="p-3 border-r border-industrial-700 font-medium text-slate-200">
+                          <td className="p-3 border-r border-industrial-700 font-medium text-on-surface">
                             {row.name}
                           </td>
                           <td className="p-3 border-r border-industrial-700 text-center font-mono font-bold text-slate-400">
@@ -932,7 +939,7 @@ export function Schedules() {
               <div className="bg-industrial-800 rounded-xl border border-industrial-700 p-5 shadow-sm space-y-4">
                 <div className="flex items-center gap-2 pb-3 border-b border-industrial-750">
                   <Users className="text-primary" size={18} />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">Painel Analítico de Capacidades (MSEP)</h3>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface">Painel Analítico de Capacidades (MSEP)</h3>
                 </div>
 
                 {(!activeAssessment?.tableRows || activeAssessment.tableRows.length === 0) ? (
@@ -941,13 +948,13 @@ export function Schedules() {
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {activeAssessment.tableRows.map((row: any, rIdx: number) => {
+                    {(activeAssessment.tableRows || []).map((row: FormativaTableRow, rIdx: number) => {
                       const evals = row.studentEvaluations || {};
                       let countS = 0;
                       let countNS = 0;
                       let countD = 0;
                       let totalEvaluated = 0;
-                      Object.values(evals).forEach((val: any) => {
+                      Object.values(evals).forEach((val) => {
                         if (val === 'S') countS++;
                         else if (val === 'NS') countNS++;
                         else if (val === 'D') countD++;
@@ -962,16 +969,16 @@ export function Schedules() {
                         <div key={rIdx} className={`p-4 rounded-xl border transition-all ${hasWarning ? 'bg-red-500/5 border-red-500/25' : 'bg-industrial-900/30 border-industrial-750 hover:border-industrial-700'}`}>
                           <div className="space-y-2">
                             <div className="flex justify-between items-start gap-3">
-                              <h4 className="text-xs font-bold text-slate-200 leading-relaxed font-sans">{row.capability}</h4>
+                              <h4 className="text-xs font-bold text-on-surface leading-relaxed font-sans">{row.capability}</h4>
                               {hasWarning && (
-                                <span className="flex items-center gap-1 text-[9px] font-bold text-red-400 bg-red-500/10 border border-red-500/20 px-2 py-0.5 rounded shrink-0 animate-pulse">
+                                <span className="flex items-center gap-1 text-[9px] font-bold text-primary bg-red-500/10 border border-red-500/20 px-2 py-0.5 rounded shrink-0 animate-pulse">
                                   <AlertTriangle size={10} /> {nsPercent}% N.S.
                                 </span>
                               )}
                             </div>
 
                             <div className="text-[10px] text-slate-400 font-mono">
-                              Critério: <span className="text-slate-300">{row.criterion}</span>
+                              Critério: <span className="text-on-surface-variant">{row.criterion}</span>
                             </div>
 
                             {totalEvaluated > 0 ? (
@@ -979,9 +986,9 @@ export function Schedules() {
                                 <div className="flex items-center justify-between text-[10px] font-mono">
                                   <span className="text-slate-400">Total Avaliados: {totalEvaluated}</span>
                                   <div className="flex gap-3">
-                                    <span className="text-emerald-400">Destaque: {countD}</span>
+                                    <span className="text-emerald-700">Destaque: {countD}</span>
                                     <span className="text-primary">Satisfatório: {countS}</span>
-                                    <span className="text-red-400">Não Sat.: {countNS}</span>
+                                    <span className="text-primary">Não Sat.: {countNS}</span>
                                   </div>
                                 </div>
                                 {/* Stacked Progress Bar */}
@@ -997,7 +1004,7 @@ export function Schedules() {
                                   )}
                                 </div>
                                 {hasWarning && (
-                                  <p className="text-[9px] text-red-400 leading-normal pt-1 font-mono">
+                                  <p className="text-[9px] text-primary leading-normal pt-1 font-mono">
                                     Atenção: A taxa de alunos Não Satisfatórios ({nsPercent}%) superou a tolerância crítica de 30% para esta capacidade. Recomenda-se realizar plano de reposição pedagógica ou revisão de metodologia.
                                   </p>
                                 )}
@@ -1023,11 +1030,11 @@ export function Schedules() {
                     <div className="bg-industrial-900 px-6 py-4 border-b border-industrial-700 flex justify-between items-center">
                       <div className="flex items-center gap-2">
                         <Calendar className="text-primary" size={18} />
-                        <h3 className="text-xs font-bold text-white uppercase tracking-wider">Ajustar Exceção no Cronograma</h3>
+                        <h3 className="text-xs font-bold text-on-surface uppercase tracking-wider">Ajustar Exceção no Cronograma</h3>
                       </div>
                       <button 
                         onClick={() => setActiveOverrideDate(null)}
-                        className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+                        className="text-slate-400 hover:text-on-surface transition-colors cursor-pointer"
                       >
                         <X size={18} />
                       </button>
@@ -1037,7 +1044,7 @@ export function Schedules() {
                     <div className="p-6 space-y-4">
                       <div>
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">Data Selecionada</label>
-                        <p className="text-sm font-semibold text-white">
+                        <p className="text-sm font-semibold text-on-surface">
                           {format(parseISO(activeOverrideDate), "dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
                         </p>
                       </div>
@@ -1050,8 +1057,8 @@ export function Schedules() {
                             onClick={() => setOverrideType('holiday')}
                             className={`py-2 px-3 text-xs font-bold rounded-lg border text-center transition-all cursor-pointer ${
                               overrideType === 'holiday'
-                                ? 'bg-amber-600/20 border-amber-500 text-amber-300'
-                                : 'bg-industrial-900 border-industrial-750 text-slate-400 hover:text-white'
+                                ? 'bg-amber-600/20 border-amber-500 text-tertiary'
+                                : 'bg-industrial-900 border-industrial-750 text-slate-400 hover:text-on-surface'
                             }`}
                           >
                             Feriado
@@ -1062,7 +1069,7 @@ export function Schedules() {
                             className={`py-2 px-3 text-xs font-bold rounded-lg border text-center transition-all cursor-pointer ${
                               overrideType === 'off-day'
                                 ? 'bg-red-600/20 border-red-550 text-red-300'
-                                : 'bg-industrial-900 border-industrial-750 text-slate-400 hover:text-white'
+                                : 'bg-industrial-900 border-industrial-750 text-slate-400 hover:text-on-surface'
                             }`}
                           >
                             Sem Aula
@@ -1072,8 +1079,8 @@ export function Schedules() {
                             onClick={() => setOverrideType('class')}
                             className={`py-2 px-3 text-xs font-bold rounded-lg border text-center transition-all cursor-pointer ${
                               overrideType === 'class'
-                                ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
-                                : 'bg-industrial-900 border-industrial-750 text-slate-400 hover:text-white'
+                                ? 'bg-emerald-600/20 border-emerald-500 text-emerald-700'
+                                : 'bg-industrial-900 border-industrial-750 text-slate-400 hover:text-on-surface'
                             }`}
                           >
                             Reposição
@@ -1088,7 +1095,7 @@ export function Schedules() {
                           value={overrideNote}
                           onChange={(e) => setOverrideNote(e.target.value)}
                           placeholder="Ex: Feriado de Corpus Christi, Visita Técnica..."
-                          className="w-full bg-industrial-900 border border-industrial-750 rounded-lg py-2.5 px-3.5 text-xs text-white placeholder-slate-500 outline-none focus:border-primary transition-all"
+                          className="w-full bg-industrial-900 border border-industrial-750 rounded-lg py-2.5 px-3.5 text-xs text-on-surface placeholder-slate-500 outline-none focus:border-primary transition-all"
                         />
                       </div>
                     </div>
@@ -1111,7 +1118,7 @@ export function Schedules() {
                         <button
                           type="button"
                           onClick={() => setActiveOverrideDate(null)}
-                          className="px-4 py-2 bg-industrial-900 hover:bg-industrial-750 border border-industrial-700 text-slate-400 hover:text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+                          className="px-4 py-2 bg-industrial-900 hover:bg-industrial-750 border border-industrial-700 text-slate-400 hover:text-on-surface text-xs font-bold rounded-lg transition-colors cursor-pointer"
                         >
                           Cancelar
                         </button>
@@ -1248,7 +1255,7 @@ export function Schedules() {
               </div>
 
               <div className="mt-8 mb-4">
-                <h3 className="text-white text-md font-semibold">{selectedPlan.name}</h3>
+                <h3 className="text-on-surface text-md font-semibold">{selectedPlan.name}</h3>
                 <p className="text-xs text-slate-400 mt-1">Aproxime seu dispositivo para registrar presença</p>
               </div>
 
@@ -1276,7 +1283,7 @@ export function Schedules() {
                   </>
                 ) : (
                   <div className="flex flex-col items-center justify-center text-slate-500 gap-2">
-                    <QrCode size={48} className="text-slate-300 animate-bounce" />
+                    <QrCode size={48} className="text-on-surface-variant animate-bounce" />
                     <p className="text-xs font-bold text-slate-400 font-mono">Chamada Pausada</p>
                   </div>
                 )}
@@ -1286,7 +1293,7 @@ export function Schedules() {
               <div className="w-full space-y-4">
                 {chamadaAtiva ? (
                   <div className="flex flex-col items-center gap-2">
-                    <div className="flex items-center gap-2 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-3 py-1.5 rounded-full text-xs font-bold animate-pulse">
+                    <div className="flex items-center gap-2 bg-emerald-500/10 text-emerald-700 border border-emerald-500/20 px-3 py-1.5 rounded-full text-xs font-bold animate-pulse">
                       <RefreshCw size={12} className="animate-spin" />
                       QR Code Criptografado Ativo
                     </div>
@@ -1327,7 +1334,7 @@ export function Schedules() {
             <div className="lg:col-span-6 bg-industrial-800 rounded-xl border border-industrial-700 p-6 flex flex-col min-h-[480px]">
               <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 border-b border-industrial-750 pb-3 mb-4">
                 <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
                     <Users size={14} className="text-primary" />
                     Diário de Presenças (QR Code + Manual)
                   </h3>
@@ -1337,9 +1344,9 @@ export function Schedules() {
                 </div>
                 <div className="flex items-center gap-2">
                   <select
-                    value={selectedAttendanceDate}
+                    value={effectiveAttendanceDate}
                     onChange={e => setSelectedAttendanceDate(e.target.value)}
-                    className="bg-industrial-900 border border-industrial-700 text-white text-xs rounded-lg px-2.5 py-1.5 font-mono outline-none focus:border-primary cursor-pointer"
+                    className="bg-industrial-900 border border-industrial-700 text-on-surface text-xs rounded-lg px-2.5 py-1.5 font-mono outline-none focus:border-primary cursor-pointer"
                   >
                     {activeModuleDates.length > 0 ? (
                       activeModuleDates.map((d, idx) => (
@@ -1364,7 +1371,7 @@ export function Schedules() {
                   <button
                     type="button"
                     onClick={() => setPresentList(students.map(s => s.name))}
-                    className="px-2.5 py-1 bg-industrial-900 hover:bg-industrial-750 border border-industrial-700 text-slate-300 rounded text-[10px] font-bold cursor-pointer"
+                    className="px-2.5 py-1 bg-industrial-900 hover:bg-industrial-750 border border-industrial-700 text-on-surface-variant rounded text-[10px] font-bold cursor-pointer"
                   >
                     Marcar Todos Presentes
                   </button>
@@ -1394,29 +1401,29 @@ export function Schedules() {
                         onClick={() => handleToggleStudentPresence(stu.name)}
                         className={`flex items-center justify-between p-2.5 rounded-lg border transition-all cursor-pointer ${
                           isPresent
-                            ? 'bg-emerald-950/20 border-emerald-500/30 hover:border-emerald-500/50'
+                            ? 'bg-emerald-50 border-emerald-500/30 hover:border-emerald-500/50'
                             : 'bg-industrial-900 border-industrial-750 hover:border-industrial-600'
                         }`}
                       >
                         <div className="flex items-center gap-3">
                           <div className={`w-8 h-8 rounded-full border flex items-center justify-center font-bold text-xs uppercase font-mono ${
                             isPresent
-                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-700'
                               : 'bg-industrial-800 border-industrial-700 text-slate-400'
                           }`}>
                             {stu.name.charAt(0)}
                           </div>
                           <div>
-                            <div className="text-slate-200 text-xs font-bold">{stu.name}</div>
+                            <div className="text-on-surface text-xs font-bold">{stu.name}</div>
                             <div className="text-[9px] text-slate-500 font-mono">RA: {stu.ra}</div>
                           </div>
                         </div>
                         {isPresent ? (
-                          <div className="flex items-center gap-1 text-[10px] text-emerald-400 font-bold bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded">
+                          <div className="flex items-center gap-1 text-[10px] text-emerald-700 font-bold bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded">
                             <CheckCircle size={11} /> Presente
                           </div>
                         ) : (
-                          <div className="flex items-center gap-1 text-[10px] text-red-400 font-bold bg-red-500/10 border border-red-500/20 px-2.5 py-1 rounded">
+                          <div className="flex items-center gap-1 text-[10px] text-primary font-bold bg-red-500/10 border border-red-500/20 px-2.5 py-1 rounded">
                             Falta
                           </div>
                         )}
@@ -1447,7 +1454,7 @@ export function Schedules() {
       ) : (
         <div className="bg-industrial-800 p-20 rounded-2xl text-center border border-dashed border-industrial-700">
           <Calendar size={48} className="mx-auto text-industrial-600 mb-4 animate-pulse" />
-          <h2 className="text-lg font-bold text-white mb-1">Crie uma Turma no Painel de Turmas</h2>
+          <h2 className="text-lg font-bold text-on-surface mb-1">Crie uma Turma no Painel de Turmas</h2>
           <p className="text-slate-400 text-xs max-w-sm mx-auto">Para estruturar os cronogramas, é necessário cadastrar uma turma com matriz escolar válida no menu lateral.</p>
         </div>
       )}

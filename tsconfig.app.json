@@ -20,7 +20,5 @@
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
-  },
-  "exclude": ["src/api", "src/middleware"]
-
+  }
 }

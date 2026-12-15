@@ -1,13 +1,16 @@
+import { AppIcon } from '../components/ui/AppIcon';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { db, canUserViewPlan } from '../firebase/config';
-import { collection, getDocs, query, orderBy, where, doc, setDoc, getDoc } from 'firebase/firestore';
+import { db, isFirestoreReady, canUserViewPlan } from '../firebase/config';
+import { orderBy, where, doc, setDoc, getDoc } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
+import { fetchScopedDocs, withOwnerMetadata } from '../services/firestoreAccess';
+import type { FormativaDoc, FormativaTableRow } from '../types';
 import { 
   correctExamWithAI
 } from '../features/ai-core/gemini';
 import { SentryCopilot } from '../components/layout/SentryCopilot';
-import { showToast } from '../components/ui/Toast';
+import { showToast } from '../components/ui/toastBus';
 import { 
   Award, Sparkles, Save, Printer, Loader2, Plus, Trash2, 
   ClipboardList, TrendingUp, Percent, AlertCircle, Upload, 
@@ -78,22 +81,20 @@ export function EvaluationPanel() {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [deliveries, setDeliveries] = useState<StudentDelivery[]>([]);
   
+  type EvaluationTab = 'atividades' | 'lancamentos' | 'kpis' | 'relatorios' | 'plano' | 'scanner';
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState<'atividades' | 'lancamentos' | 'kpis' | 'relatorios' | 'plano' | 'scanner'>('atividades');
+  const tabParam = searchParams.get('tab');
+  const validTabs: EvaluationTab[] = ['atividades', 'lancamentos', 'kpis', 'relatorios', 'plano', 'scanner'];
+  const activeTab: EvaluationTab =
+    tabParam && validTabs.includes(tabParam as EvaluationTab)
+      ? (tabParam as EvaluationTab)
+      : 'atividades';
 
-  useEffect(() => {
-    const tab = searchParams.get('tab');
-    if (tab && ['atividades', 'lancamentos', 'kpis', 'relatorios', 'plano', 'scanner'].includes(tab)) {
-      setActiveTab(tab as any);
-    }
-  }, [searchParams]);
-
-  const handleTabChange = (tab: any) => {
-    setActiveTab(tab);
+  const handleTabChange = (tab: EvaluationTab) => {
     setSearchParams({ tab });
   };
 
-  const [activeAssessmentPlan, setActiveAssessmentPlan] = useState<any | null>(null);
+  const [activeAssessmentPlan, setActiveAssessmentPlan] = useState<FormativaDoc | null>(null);
   const [loadingPlan, setLoadingPlan] = useState(false);
   const [activeReportType, setActiveReportType] = useState<'plano' | 'geral' | 'individual' | 'dossie' | 'criterios' | 'ai_report' | null>(null);
   const [selectedStudentForReport, setSelectedStudentForReport] = useState<string>('');
@@ -191,18 +192,26 @@ export function EvaluationPanel() {
         
         // Persistir no Firestore
         const dataId = `${selectedClassId}_mod_${selectedModuleIndex}`;
-        setDoc(doc(db, 'evaluation_data', dataId), {
-          classId: selectedClassId,
-          moduleIndex: selectedModuleIndex,
-          activities,
-          deliveries: updated,
-          updatedAt: new Date()
-        }).then(() => {
-          alert(`Nota de ${scannerResult.score} pontos atribuída com sucesso ao aluno!`);
-        }).catch(err => {
-          console.error("Erro ao salvar no Firestore após escanear", err);
-          alert("A nota foi atualizada na tela, mas houve um erro ao persistir no banco.");
-        });
+        if (isFirestoreReady() && db) {
+          setDoc(
+            doc(db, 'evaluation_data', dataId),
+            withOwnerMetadata(
+              {
+                classId: selectedClassId,
+                moduleIndex: selectedModuleIndex,
+                activities,
+                deliveries: updated,
+                updatedAt: new Date(),
+              },
+              access
+            )
+          ).then(() => {
+            alert(`Nota de ${scannerResult.score} pontos atribuída com sucesso ao aluno!`);
+          }).catch(err => {
+            console.error("Erro ao salvar no Firestore após escanear", err);
+            alert("A nota foi atualizada na tela, mas houve um erro ao persistir no banco.");
+          });
+        }
         
         return updated;
       });
@@ -221,20 +230,21 @@ export function EvaluationPanel() {
 
   // Load classes/plans
   useEffect(() => {
+    if (access.loading) return;
+    let active = true;
     const fetchClasses = async () => {
       try {
-        const q = query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'));
-        const snap = await getDocs(q);
-        const data: ClassPlan[] = [];
-        snap.forEach(d =>
-          data.push({
-            id: d.id,
-            name: d.data().name,
-            createdByUid: d.data().createdByUid,
-            createdByEmail: d.data().createdByEmail,
-            editAuthorized: d.data().editAuthorized,
-          })
-        );
+        const docs = await fetchScopedDocs<Omit<ClassPlan, 'id'>>('teaching_plans', access, [
+          orderBy('startDate', 'desc'),
+        ]);
+        if (!active) return;
+        const data: ClassPlan[] = docs.map(d => ({
+          id: d.id,
+          name: d.name,
+          createdByUid: d.createdByUid,
+          createdByEmail: d.createdByEmail,
+          editAuthorized: d.editAuthorized,
+        }));
         setClasses(data);
         if (data.length > 0) {
           setSelectedClassId(data[0].id);
@@ -244,14 +254,16 @@ export function EvaluationPanel() {
       }
     };
     fetchClasses();
-  }, []);
+    return () => { active = false; };
+  }, [access]);
 
   // Load details of the selected plan (modules, etc.)
   useEffect(() => {
-    if (!selectedClassId) return;
+    if (!selectedClassId || !isFirestoreReady() || !db) return;
+    const firestore = db;
     const fetchPlanDetails = async () => {
       try {
-        const planSnap = await getDoc(doc(db, 'teaching_plans', selectedClassId));
+        const planSnap = await getDoc(doc(firestore, 'teaching_plans', selectedClassId));
         if (planSnap.exists()) {
           const data = planSnap.data();
           setSelectedPlanDetails({
@@ -270,48 +282,43 @@ export function EvaluationPanel() {
 
   // Load students & activities & deliveries & assessment plan
   useEffect(() => {
-    if (!selectedClassId || !selectedPlanDetails) return;
+    if (!selectedClassId || !selectedPlanDetails || access.loading) return;
     const fetchStudentsAndData = async () => {
       setLoadingStudents(true);
       setLoadingPlan(true);
       try {
-        // 1. Fetch Students
-        const q = query(collection(db, 'students'), where('classId', '==', selectedClassId));
-        const snap = await getDocs(q);
-        const list: Student[] = [];
-        snap.forEach(d => {
-          list.push({ id: d.id, ...d.data() } as Student);
-        });
+        // 1. Fetch Students (RBAC scoped)
+        const list = await fetchScopedDocs<Omit<Student, 'id'>>('students', access, [
+          where('classId', '==', selectedClassId),
+        ]);
         list.sort((a, b) => a.name.localeCompare(b.name));
         setStudents(list);
 
         // 2. Fetch or load activities & deliveries for this specific module from Firestore
         const dataId = `${selectedClassId}_mod_${selectedModuleIndex}`;
-        const evalSnap = await getDoc(doc(db, 'evaluation_data', dataId));
-        
-        if (evalSnap.exists()) {
-          const evalData = evalSnap.data();
-          setActivities(evalData.activities || []);
-          setDeliveries(evalData.deliveries || []);
-          setAiReportText(evalData.aiReportText || '');
-        } else {
-          setActivities([]);
-          setDeliveries([]);
-          setAiReportText('');
+        if (isFirestoreReady() && db) {
+          const evalSnap = await getDoc(doc(db, 'evaluation_data', dataId));
+          if (evalSnap.exists()) {
+            const evalData = evalSnap.data();
+            setActivities(evalData.activities || []);
+            setDeliveries(evalData.deliveries || []);
+            setAiReportText(evalData.aiReportText || '');
+          } else {
+            setActivities([]);
+            setDeliveries([]);
+            setAiReportText('');
+          }
         }
 
-        // 3. Fetch correspondente da coleção assessments_formativa
+        // 3. Fetch correspondente da coleção assessments_formativa (RBAC scoped)
         const activeModule = selectedPlanDetails.modules[selectedModuleIndex];
         const activeModuleName = activeModule?.name || '';
-        const qPlan = query(
-          collection(db, 'assessments_formativa'), 
+        const snapPlans = await fetchScopedDocs<Omit<FormativaDoc, 'id'>>('assessments_formativa', access, [
           where('planId', '==', selectedClassId),
-          where('unitName', '==', activeModuleName)
-        );
-        const snapPlan = await getDocs(qPlan);
-        if (!snapPlan.empty) {
-          const docPlan = snapPlan.docs[0];
-          setActiveAssessmentPlan({ id: docPlan.id, ...docPlan.data() });
+          where('unitName', '==', activeModuleName),
+        ]);
+        if (snapPlans.length > 0) {
+          setActiveAssessmentPlan(snapPlans[0]);
         } else {
           setActiveAssessmentPlan(null);
         }
@@ -323,21 +330,22 @@ export function EvaluationPanel() {
       }
     };
     fetchStudentsAndData();
-  }, [selectedClassId, selectedPlanDetails, selectedModuleIndex]);
+  }, [selectedClassId, selectedPlanDetails, selectedModuleIndex, access]);
 
   const activeModule = selectedPlanDetails?.modules[selectedModuleIndex];
 
 
 
-  const handleApplyCopilotActivities = (result: any) => {
+  const handleApplyCopilotActivities = (result: unknown) => {
     if (!result || !Array.isArray(result)) return;
-    const newActs: Activity[] = result.map((act: any, index: number) => ({
+    const items = result as Array<Partial<Activity>>;
+    const newActs: Activity[] = items.map((act, index) => ({
       id: `act_${Date.now()}_${index}`,
-      title: act.title,
-      description: act.description,
-      resources: act.resources,
-      expectedResult: act.expectedResult,
-      weight: Math.round(100 / result.length)
+      title: act.title || `Atividade ${index + 1}`,
+      description: act.description || '',
+      resources: act.resources || '',
+      expectedResult: act.expectedResult || '',
+      weight: Math.round(100 / items.length)
     }));
     
     setActivities(newActs);
@@ -401,21 +409,26 @@ export function EvaluationPanel() {
   };
 
   // Handle grade sheet inputs
-  const handleDeliveryChange = (studentId: string, activityId: string, field: 'grade' | 'evaluation', value: any) => {
+  const handleDeliveryChange = (
+    studentId: string,
+    activityId: string,
+    field: 'grade' | 'evaluation',
+    value: string | number
+  ) => {
     setDeliveries(prev => {
       const idx = prev.findIndex(d => d.studentId === studentId && d.activityId === activityId);
       const updated = [...prev];
       if (idx !== -1) {
         updated[idx] = {
           ...updated[idx],
-          [field]: field === 'grade' ? Number(value) : value
+          [field]: field === 'grade' ? Number(value) : (value === 'S' || value === 'NS' || value === 'D' ? value : '')
         };
       } else {
         updated.push({
           studentId,
           activityId,
           grade: field === 'grade' ? Number(value) : 0,
-          evaluation: field === 'evaluation' ? value : '',
+          evaluation: field === 'evaluation' && (value === 'S' || value === 'NS' || value === 'D') ? value : '',
           fileName: ''
         });
       }
@@ -458,15 +471,25 @@ export function EvaluationPanel() {
     if (!selectedClassId || !selectedPlanDetails) return;
     setSaving(true);
     try {
+      if (!isFirestoreReady() || !db) {
+        showToast('Modo local sem Firebase configurado.', 'info');
+        return;
+      }
       const dataId = `${selectedClassId}_mod_${selectedModuleIndex}`;
-      await setDoc(doc(db, 'evaluation_data', dataId), {
-        classId: selectedClassId,
-        moduleIndex: selectedModuleIndex,
-        activities,
-        deliveries,
-        aiReportText,
-        updatedAt: new Date()
-      });
+      await setDoc(
+        doc(db, 'evaluation_data', dataId),
+        withOwnerMetadata(
+          {
+            classId: selectedClassId,
+            moduleIndex: selectedModuleIndex,
+            activities,
+            deliveries,
+            aiReportText,
+            updatedAt: new Date(),
+          },
+          access
+        )
+      );
       showToast('Painel de Atividades e Resultados salvo com sucesso!', 'success');
     } catch (e) {
       console.error(e);
@@ -517,14 +540,22 @@ export function EvaluationPanel() {
         });
       });
       
+      if (!isFirestoreReady() || !db) return;
       const planDocRef = doc(db, 'assessments_formativa', activeAssessmentPlan.id);
-      await setDoc(planDocRef, {
-        ...activeAssessmentPlan,
-        tableRows: updatedTableRows,
-        updatedAt: new Date()
-      }, { merge: true });
+      await setDoc(
+        planDocRef,
+        withOwnerMetadata(
+          {
+            ...activeAssessmentPlan,
+            tableRows: updatedTableRows,
+            updatedAt: new Date(),
+          },
+          access
+        ),
+        { merge: true }
+      );
       
-      setActiveAssessmentPlan((prev: any) => prev ? { ...prev, tableRows: updatedTableRows } : null);
+      setActiveAssessmentPlan((prev) => (prev ? { ...prev, tableRows: updatedTableRows } : null));
       showToast('Tabela de critérios do plano de ensino alimentada com sucesso!', 'success');
     } catch (e) {
       console.error(e);
@@ -612,15 +643,22 @@ export function EvaluationPanel() {
     // Salvar no Firestore
     setSaving(true);
     try {
+      if (!isFirestoreReady() || !db) return;
       const dataId = `${selectedClassId}_mod_${selectedModuleIndex}`;
-      await setDoc(doc(db, 'evaluation_data', dataId), {
-        classId: selectedClassId,
-        moduleIndex: selectedModuleIndex,
-        activities,
-        deliveries,
-        aiReportText: result,
-        updatedAt: new Date()
-      });
+      await setDoc(
+        doc(db, 'evaluation_data', dataId),
+        withOwnerMetadata(
+          {
+            classId: selectedClassId,
+            moduleIndex: selectedModuleIndex,
+            activities,
+            deliveries,
+            aiReportText: result,
+            updatedAt: new Date(),
+          },
+          access
+        )
+      );
       alert("Parecer Pedagógico elaborado e salvo com sucesso!");
     } catch (e) {
       console.error("Erro ao salvar parecer de IA", e);
@@ -766,7 +804,7 @@ export function EvaluationPanel() {
                     </tr>
                   </thead>
                   <tbody>
-                    {studentPlanRows.map((row: any, idx: number) => {
+                    {studentPlanRows.map((row: FormativaTableRow, idx: number) => {
                       const concept = row.studentEvaluations?.[student.id] || '-';
                       const conceptLabels: Record<string, string> = {
                         'D': 'Destaque',
@@ -926,7 +964,7 @@ export function EvaluationPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {renderPlan.tableRows.map((row: any, rIdx: number) => (
+                  {renderPlan.tableRows.map((row: FormativaTableRow, rIdx: number) => (
                     <tr key={rIdx} className="border-b border-gray-300">
                       <td className="p-2 border-r border-gray-300 font-medium text-gray-900 leading-tight">{row.capability}</td>
                       <td className="p-2 border-r border-gray-300 text-gray-700 leading-tight">{row.criterion}</td>
@@ -994,7 +1032,7 @@ export function EvaluationPanel() {
                     <td className="p-2 bg-gray-50 font-bold w-1/4">Docente:</td>
                     <td className="p-2 w-1/4">Prof. Wellington</td>
                     <td className="p-2 bg-gray-50 font-bold w-1/4">Eixo Temático:</td>
-                    <td className="p-2 w-1/4">{(renderPlan as any).subjectName || renderPlan.unitName}</td>
+                    <td className="p-2 w-1/4">{('subjectName' in renderPlan ? renderPlan.subjectName : undefined) || renderPlan.unitName}</td>
                   </tr>
                 </tbody>
               </table>
@@ -1042,7 +1080,7 @@ export function EvaluationPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {renderPlan.tableRows.map((row: any, rIdx: number) => (
+                  {renderPlan.tableRows.map((row: FormativaTableRow, rIdx: number) => (
                     <tr key={rIdx} className="border-b border-gray-300">
                       <td className="p-2 border-r border-gray-300 font-medium text-gray-900 leading-tight">{row.capability}</td>
                       <td className="p-2 border-r border-gray-300 text-gray-700 leading-tight">{row.criterion}</td>
@@ -1068,7 +1106,7 @@ export function EvaluationPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {renderPlan.rubricLevels?.map((level: any, lIdx: number) => (
+                  {renderPlan.rubricLevels?.map((level, lIdx: number) => (
                     <tr key={lIdx} className="border-b border-gray-300">
                       <td className="p-2 border-r border-gray-300 text-center font-bold">{level.nivel}</td>
                       <td className="p-2 border-r border-gray-300 text-gray-700">{level.description}</td>
@@ -1109,7 +1147,7 @@ export function EvaluationPanel() {
         <div className="flex flex-col gap-space-xs">
           <div className="flex items-center gap-space-sm">
             <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
-              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              <AppIcon name="verified" className="text-[0.875rem]" />
               Desempenho &amp; Avaliações
             </span>
             <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
@@ -1131,9 +1169,15 @@ export function EvaluationPanel() {
             <select 
               value={selectedClassId} 
               onChange={e => setSelectedClassId(e.target.value)}
-              className="h-10 px-3 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg outline-none focus:border-primary transition-all cursor-pointer"
+              className="h-10 min-w-[200px] px-3 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg outline-none focus:border-primary transition-all cursor-pointer"
             >
-              {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {classes.length === 0 ? (
+                <option value="" disabled>
+                  Nenhuma turma cadastrada
+                </option>
+              ) : (
+                classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)
+              )}
             </select>
           </div>
 
@@ -1167,11 +1211,11 @@ export function EvaluationPanel() {
           ].map(tab => (
             <button
               key={tab.id}
-              onClick={() => handleTabChange(tab.id as any)}
+              onClick={() => handleTabChange(tab.id as EvaluationTab)}
               className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === tab.id 
                   ? 'bg-primary text-white shadow-md' 
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-slate-400 hover:text-on-surface'
               }`}
             >
               {tab.icon}
@@ -1198,14 +1242,14 @@ export function EvaluationPanel() {
           <div className="absolute left-0 top-0 h-full w-1 bg-primary" />
           <div className="space-y-1 pl-2">
             <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider font-mono">Unidade Curricular Ativa</span>
-            <h4 className="text-sm font-bold text-white uppercase">{activeModule?.name || 'Selecione uma UC'}</h4>
+            <h4 className="text-sm font-bold text-on-surface uppercase">{activeModule?.name || 'Selecione uma UC'}</h4>
           </div>
           <div className="flex items-center gap-3 w-full md:w-auto">
             <span className="text-xs text-slate-400 font-bold uppercase shrink-0">Mudar UC:</span>
             <select
               value={selectedModuleIndex}
               onChange={e => setSelectedModuleIndex(Number(e.target.value))}
-              className="w-full md:w-72 bg-industrial-900 border border-industrial-700 text-white text-xs rounded-xl p-3 outline-none focus:border-primary font-bold cursor-pointer transition-all hover:border-industrial-600"
+              className="w-full md:w-72 bg-industrial-900 border border-industrial-700 text-on-surface text-xs rounded-xl p-3 outline-none focus:border-primary font-bold cursor-pointer transition-all hover:border-industrial-600"
             >
               {selectedPlanDetails.modules.map((m, idx) => (
                 <option key={idx} value={idx}>{m.name}</option>
@@ -1222,7 +1266,7 @@ export function EvaluationPanel() {
           <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 relative overflow-hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-6 shadow-xl">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
             <div className="space-y-2">
-              <h3 className="text-base font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <h3 className="text-base font-bold text-on-surface uppercase tracking-wider flex items-center gap-2">
                 <Sparkles className="text-primary" size={16} />
                 Gerador de Atividades Formativas por IA
               </h3>
@@ -1236,8 +1280,8 @@ export function EvaluationPanel() {
                 <span className="text-[10px] font-bold text-slate-400 uppercase font-mono tracking-wider shrink-0">Intenção:</span>
                 <select
                   value={intentionForAI}
-                  onChange={e => setIntentionForAI(e.target.value as any)}
-                  className="bg-transparent text-white text-xs font-bold outline-none cursor-pointer pr-4"
+                  onChange={e => setIntentionForAI(e.target.value as 'SA' | 'ESTUDO_CASO' | 'TEORICA')}
+                  className="bg-transparent text-on-surface text-xs font-bold outline-none cursor-pointer pr-4"
                 >
                   <option value="SA">Desafio Prático (Situação Aprendizagem)</option>
                   <option value="ESTUDO_CASO">Estudo de Caso (Problema Técnico)</option>
@@ -1248,7 +1292,7 @@ export function EvaluationPanel() {
               <div className="flex gap-2">
                 <button
                   onClick={() => setShowAddForm(true)}
-                  className="px-4 py-3 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 text-slate-300 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0"
+                  className="px-4 py-3 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 text-on-surface-variant rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0"
                 >
                   <Plus size={14} /> Atividade Manual
                 </button>
@@ -1267,14 +1311,14 @@ export function EvaluationPanel() {
           {/* Form for manual addition */}
           {showAddForm && (
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 space-y-4 shadow-xl">
-              <h4 className="text-sm font-bold text-white uppercase border-b border-industrial-700 pb-2 flex items-center gap-1.5"><Plus size={16} /> Adicionar Atividade Avaliativa</h4>
+              <h4 className="text-sm font-bold text-on-surface uppercase border-b border-industrial-700 pb-2 flex items-center gap-1.5"><Plus size={16} /> Adicionar Atividade Avaliativa</h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Título da Atividade *</label>
                   <input 
                     type="text" value={newTitle} onChange={e => setNewTitle(e.target.value)}
                     placeholder="Ex: Prática 03: Montagem de Placa de Circuito"
-                    className="w-full bg-industrial-900 border border-industrial-700 rounded-xl px-3 py-2 text-sm text-white focus:border-primary outline-none"
+                    className="w-full bg-industrial-900 border border-industrial-700 rounded-xl px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
                   />
                 </div>
                 <div>
@@ -1282,7 +1326,7 @@ export function EvaluationPanel() {
                   <input 
                     type="text" value={newRes} onChange={e => setNewRes(e.target.value)}
                     placeholder="Ex: Soldador, Estação de Retrabalho, PCB de testes"
-                    className="w-full bg-industrial-900 border border-industrial-700 rounded-xl px-3 py-2 text-sm text-white focus:border-primary outline-none"
+                    className="w-full bg-industrial-900 border border-industrial-700 rounded-xl px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
                   />
                 </div>
                 <div className="md:col-span-2">
@@ -1290,7 +1334,7 @@ export function EvaluationPanel() {
                   <textarea 
                     value={newDesc} onChange={e => setNewDesc(e.target.value)} rows={3}
                     placeholder="Descreva detalhadamente o passo a passo que o aluno deve realizar..."
-                    className="w-full bg-industrial-900 border border-industrial-700 rounded-xl px-3 py-2 text-sm text-white focus:border-primary outline-none resize-none"
+                    className="w-full bg-industrial-900 border border-industrial-700 rounded-xl px-3 py-2 text-sm text-on-surface focus:border-primary outline-none resize-none"
                   />
                 </div>
                 <div className="md:col-span-2">
@@ -1298,7 +1342,7 @@ export function EvaluationPanel() {
                   <input 
                     type="text" value={newResult} onChange={e => setNewResult(e.target.value)}
                     placeholder="Ex: Circuito operando e acendendo LEDs em sequência sem falhas operacionais"
-                    className="w-full bg-industrial-900 border border-industrial-700 rounded-xl px-3 py-2 text-sm text-white focus:border-primary outline-none"
+                    className="w-full bg-industrial-900 border border-industrial-700 rounded-xl px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
                   />
                 </div>
               </div>
@@ -1317,7 +1361,7 @@ export function EvaluationPanel() {
           {activities.length === 0 ? (
             <div className="bg-industrial-800 p-20 rounded-2xl text-center border border-industrial-700 shadow-lg">
               <Award size={48} className="mx-auto text-industrial-600 mb-4" />
-              <h3 className="text-lg font-bold text-white mb-1">Nenhuma Atividade Definida</h3>
+              <h3 className="text-lg font-bold text-on-surface mb-1">Nenhuma Atividade Definida</h3>
               <p className="text-slate-400 text-sm max-w-md mx-auto leading-relaxed">
                 Clique no botão acima para sugerir atividades estruturadas e contextualizadas por IA, perfeitamente calibradas com os critérios da MSEP.
               </p>
@@ -1331,7 +1375,7 @@ export function EvaluationPanel() {
                 >
                   <button 
                     onClick={() => handleDeleteActivity(act.id)}
-                    className="absolute top-4 right-4 p-1.5 bg-industrial-900 hover:bg-red-500/10 border border-industrial-700 hover:border-red-500/20 text-slate-500 hover:text-red-400 rounded-lg transition-colors cursor-pointer"
+                    className="absolute top-4 right-4 p-1.5 bg-industrial-900 hover:bg-red-500/10 border border-industrial-700 hover:border-red-500/20 text-slate-500 hover:text-primary rounded-lg transition-colors cursor-pointer"
                     title="Excluir Atividade"
                   >
                     <Trash2 size={14} />
@@ -1342,10 +1386,10 @@ export function EvaluationPanel() {
                       <span className="w-6 h-6 rounded-lg bg-primary/10 border border-primary/20 text-primary font-bold text-xs flex items-center justify-center">
                         {index + 1}
                       </span>
-                      <h4 className="font-bold text-white text-sm pr-6 leading-tight">{act.title}</h4>
+                      <h4 className="font-bold text-on-surface text-sm pr-6 leading-tight">{act.title}</h4>
                     </div>
 
-                    <div className="space-y-2.5 pt-2 border-t border-industrial-750 text-xs text-slate-300">
+                    <div className="space-y-2.5 pt-2 border-t border-industrial-750 text-xs text-on-surface-variant">
                       <p className="leading-relaxed"><strong className="text-slate-500 uppercase font-mono text-[9px] block mb-0.5">Descrição:</strong> {act.description}</p>
                       <p className="leading-relaxed"><strong className="text-slate-500 uppercase font-mono text-[9px] block mb-0.5">Recursos e Ferramentas:</strong> {act.resources}</p>
                       <p className="leading-relaxed"><strong className="text-slate-500 uppercase font-mono text-[9px] block mb-0.5">Entrega Esperada:</strong> {act.expectedResult}</p>
@@ -1367,7 +1411,7 @@ export function EvaluationPanel() {
       {activeTab === 'lancamentos' && (
         <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 overflow-hidden shadow-xl print:hidden space-y-4">
           <div className="flex justify-between items-center border-b border-industrial-700 pb-2">
-            <h3 className="text-sm font-bold text-slate-300 uppercase tracking-widest flex items-center gap-2">
+            <h3 className="text-sm font-bold text-on-surface-variant uppercase tracking-widest flex items-center gap-2">
               <ClipboardList className="text-primary" size={18} />
               Grade de Avaliação de Atividades por Aluno
             </h3>
@@ -1394,7 +1438,7 @@ export function EvaluationPanel() {
                     <th className="p-3.5 border-r border-industrial-700 w-32 font-mono">Registro (RA)</th>
                     {activities.map(act => (
                       <th key={act.id} className="p-3.5 border-r border-industrial-700 text-center w-64 min-w-[220px]" title={act.description}>
-                        <div className="truncate font-semibold text-white">{act.title.split(':')[0]}</div>
+                        <div className="truncate font-semibold text-on-surface">{act.title.split(':')[0]}</div>
                         <div className="text-[9px] text-slate-500 font-normal truncate mt-0.5">{act.title.split(':')[1] || act.title}</div>
                       </th>
                     ))}
@@ -1403,7 +1447,7 @@ export function EvaluationPanel() {
                 <tbody className="divide-y divide-industrial-700">
                   {students.map((student) => (
                     <tr key={student.id} className="bg-industrial-800 hover:bg-industrial-750 transition-colors">
-                      <td className="p-3 border-r border-industrial-700 font-medium text-white">{student.name}</td>
+                      <td className="p-3 border-r border-industrial-700 font-medium text-on-surface">{student.name}</td>
                       <td className="p-3 border-r border-industrial-700 font-mono text-slate-400">{student.ra}</td>
                       {activities.map(act => {
                         const del = deliveries.find(d => d.studentId === student.id && d.activityId === act.id) || {
@@ -1427,12 +1471,12 @@ export function EvaluationPanel() {
                                   value={del.grade || ''}
                                   onChange={e => handleDeliveryChange(student.id, act.id, 'grade', e.target.value)}
                                   placeholder="Nota"
-                                  className="w-16 bg-industrial-900 border border-industrial-700 text-white text-center text-xs rounded p-1 font-mono focus:border-primary outline-none"
+                                  className="w-16 bg-industrial-900 border border-industrial-700 text-on-surface text-center text-xs rounded p-1 font-mono focus:border-primary outline-none"
                                 />
                                 <select
                                   value={del.evaluation || ''}
                                   onChange={e => handleDeliveryChange(student.id, act.id, 'evaluation', e.target.value)}
-                                  className="flex-1 bg-industrial-900 border border-industrial-700 text-white text-xs rounded p-1 focus:border-primary outline-none cursor-pointer"
+                                  className="flex-1 bg-industrial-900 border border-industrial-700 text-on-surface text-xs rounded p-1 focus:border-primary outline-none cursor-pointer"
                                 >
                                   <option value="">A avaliar</option>
                                   <option value="S">Satisfatório</option>
@@ -1446,7 +1490,7 @@ export function EvaluationPanel() {
                                 {del.fileName ? (
                                   <div className="flex items-center gap-1 min-w-0">
                                     {del.fileUrl === 'document_icon' ? <FileText size={11} className="text-slate-400 shrink-0" /> : <Image size={11} className="text-primary shrink-0" />}
-                                    <span className="text-[9px] text-slate-300 truncate" title={del.fileName}>{del.fileName}</span>
+                                    <span className="text-[9px] text-on-surface-variant truncate" title={del.fileName}>{del.fileName}</span>
                                   </div>
                                 ) : (
                                   <span className="text-[9px] text-slate-500 italic">Nenhum arquivo enviado</span>
@@ -1455,7 +1499,7 @@ export function EvaluationPanel() {
                                 <button
                                   type="button"
                                   onClick={() => triggerFileUpload(student.id, act.id)}
-                                  className="p-1 hover:bg-industrial-700 text-slate-400 hover:text-white rounded transition-colors shrink-0"
+                                  className="p-1 hover:bg-industrial-700 text-slate-400 hover:text-on-surface rounded transition-colors shrink-0"
                                   title="Enviar evidência de entrega (Imagem/Arquivo)"
                                 >
                                   <Upload size={10} />
@@ -1482,7 +1526,7 @@ export function EvaluationPanel() {
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 shadow-xl flex items-center justify-between">
               <div className="space-y-2">
                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest block font-mono">Nota Média Geral</span>
-                <span className="text-3xl font-extrabold text-white block font-mono">{kpis.avgGrade} <span className="text-xs text-slate-500 font-normal">/ 100</span></span>
+                <span className="text-3xl font-extrabold text-on-surface block font-mono">{kpis.avgGrade} <span className="text-xs text-slate-500 font-normal">/ 100</span></span>
               </div>
               <div className="w-12 h-12 bg-primary/10 border border-primary/20 rounded-2xl flex items-center justify-center text-primary">
                 <TrendingUp size={24} />
@@ -1492,7 +1536,7 @@ export function EvaluationPanel() {
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 shadow-xl flex items-center justify-between">
               <div className="space-y-2">
                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest block font-mono">Taxa de Satisfação</span>
-                <span className="text-3xl font-extrabold text-white block font-mono">{kpis.successRate}%</span>
+                <span className="text-3xl font-extrabold text-on-surface block font-mono">{kpis.successRate}%</span>
               </div>
               <div className="w-12 h-12 bg-accent/10 border border-accent/20 rounded-2xl flex items-center justify-center text-accent">
                 <Percent size={24} />
@@ -1502,9 +1546,9 @@ export function EvaluationPanel() {
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 shadow-xl flex items-center justify-between">
               <div className="space-y-2">
                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest block font-mono">Foco de Suporte</span>
-                <span className="text-3xl font-extrabold text-red-400 block font-mono">{kpis.needsSupport.length} <span className="text-xs text-slate-500 font-normal">Alunos</span></span>
+                <span className="text-3xl font-extrabold text-primary block font-mono">{kpis.needsSupport.length} <span className="text-xs text-slate-500 font-normal">Alunos</span></span>
               </div>
-              <div className="w-12 h-12 bg-red-500/10 border border-red-500/20 rounded-2xl flex items-center justify-center text-red-400">
+              <div className="w-12 h-12 bg-red-500/10 border border-red-500/20 rounded-2xl flex items-center justify-center text-primary">
                 <AlertCircle size={24} />
               </div>
             </div>
@@ -1514,7 +1558,7 @@ export function EvaluationPanel() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Needs Support */}
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 shadow-xl space-y-4">
-              <h4 className="text-sm font-bold text-red-400 border-b border-industrial-700 pb-2 uppercase tracking-widest flex items-center gap-2">
+              <h4 className="text-sm font-bold text-primary border-b border-industrial-700 pb-2 uppercase tracking-widest flex items-center gap-2">
                 <AlertCircle size={16} />
                 Alunos com Desempenho Crítico ou Pendente
               </h4>
@@ -1526,16 +1570,16 @@ export function EvaluationPanel() {
                   {kpis.needsSupport.map((student) => (
                     <div key={student.id} className="flex justify-between items-center bg-industrial-900/60 p-3.5 rounded-xl border border-red-500/10 hover:border-red-500/20 transition-all">
                       <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 text-xs font-bold">
+                        <div className="w-8 h-8 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-primary text-xs font-bold">
                           {student.name.charAt(0).toUpperCase()}
                         </div>
                         <div>
-                          <p className="text-xs font-bold text-white">{student.name}</p>
+                          <p className="text-xs font-bold text-on-surface">{student.name}</p>
                           <p className="text-[10px] text-slate-500 font-mono mt-0.5">RA: {student.ra}</p>
                         </div>
                       </div>
                       
-                      <span className="text-[9px] font-bold px-2 py-0.5 bg-red-500/10 text-red-400 border border-red-500/20 rounded-full uppercase">
+                      <span className="text-[9px] font-bold px-2 py-0.5 bg-red-500/10 text-primary border border-red-500/20 rounded-full uppercase">
                         Necessita Apoio
                       </span>
                     </div>
@@ -1546,7 +1590,7 @@ export function EvaluationPanel() {
 
             {/* Top Students */}
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 shadow-xl space-y-4">
-              <h4 className="text-sm font-bold text-amber-400 border-b border-industrial-700 pb-2 uppercase tracking-widest flex items-center gap-2">
+              <h4 className="text-sm font-bold text-tertiary border-b border-industrial-700 pb-2 uppercase tracking-widest flex items-center gap-2">
                 <Award size={16} />
                 Líderes de Competência (Destaque do Módulo)
               </h4>
@@ -1558,16 +1602,16 @@ export function EvaluationPanel() {
                   {kpis.topStudents.map((student, idx) => (
                     <div key={student.id} className="flex justify-between items-center bg-industrial-900/60 p-3.5 rounded-xl border border-amber-500/10 hover:border-amber-500/20 transition-all">
                       <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 text-xs font-bold font-mono">
+                        <div className="w-8 h-8 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-tertiary text-xs font-bold font-mono">
                           #{idx + 1}
                         </div>
                         <div>
-                          <p className="text-xs font-bold text-white">{student.name}</p>
+                          <p className="text-xs font-bold text-on-surface">{student.name}</p>
                           <p className="text-[10px] text-slate-500 font-mono mt-0.5">RA: {student.ra}</p>
                         </div>
                       </div>
 
-                      <span className="text-[9px] font-bold px-2 py-0.5 bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-full uppercase">
+                      <span className="text-[9px] font-bold px-2 py-0.5 bg-amber-500/10 text-tertiary border border-amber-500/20 rounded-full uppercase">
                         Excelência
                       </span>
                     </div>
@@ -1584,7 +1628,7 @@ export function EvaluationPanel() {
         <div className="space-y-6 print:hidden animate-in fade-in duration-300">
           <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 relative overflow-hidden shadow-xl">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
-            <h3 className="text-base font-bold text-white uppercase tracking-wider mb-2 flex items-center gap-2">
+            <h3 className="text-base font-bold text-on-surface uppercase tracking-wider mb-2 flex items-center gap-2">
               <Printer className="text-primary" size={18} />
               Central de Emissão de Relatórios & Documentação
             </h3>
@@ -1599,7 +1643,7 @@ export function EvaluationPanel() {
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 hover:border-industrial-600 transition-all flex flex-col justify-between shadow-xl space-y-4">
               <div className="space-y-2">
                 <div className="w-10 h-10 bg-primary/10 border border-primary/20 rounded-xl flex items-center justify-center text-primary"><TrendingUp size={20} /></div>
-                <h4 className="font-bold text-white text-sm">Ficha Pedagógica de Rendimento Geral</h4>
+                <h4 className="font-bold text-on-surface text-sm">Ficha Pedagógica de Rendimento Geral</h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Documento consolidado contendo as estatísticas gerais de notas da classe, percentuais de aproveitamento e listagem de alunos que necessitam de suporte para coordenação.
                 </p>
@@ -1609,7 +1653,7 @@ export function EvaluationPanel() {
                   setActiveReportType('geral');
                   setTimeout(() => window.print(), 150);
                 }}
-                className="w-full py-2.5 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 hover:text-white text-slate-300 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                className="w-full py-2.5 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 hover:text-on-surface text-on-surface-variant text-xs font-bold rounded-xl transition-all cursor-pointer"
               >
                 Gerar Relatório Geral
               </button>
@@ -1618,8 +1662,8 @@ export function EvaluationPanel() {
             {/* Opção 2: Boletim Formativo Individual */}
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 hover:border-industrial-600 transition-all flex flex-col justify-between shadow-xl space-y-4">
               <div className="space-y-3">
-                <div className="w-10 h-10 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-amber-400"><Award size={20} /></div>
-                <h4 className="font-bold text-white text-sm">Boletim Individual de Avaliação Formativa</h4>
+                <div className="w-10 h-10 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-tertiary"><Award size={20} /></div>
+                <h4 className="font-bold text-on-surface text-sm">Boletim Individual de Avaliação Formativa</h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Ficha acadêmica individualizada do estudante contendo os conceitos atingidos em cada capacidade avaliada, médias das práticas e campo para parecer.
                 </p>
@@ -1628,7 +1672,7 @@ export function EvaluationPanel() {
                   <select
                     value={selectedStudentForReport}
                     onChange={e => setSelectedStudentForReport(e.target.value)}
-                    className="w-full bg-industrial-900 border border-industrial-700 text-white text-xs rounded-lg p-2 outline-none cursor-pointer focus:border-primary"
+                    className="w-full bg-industrial-900 border border-industrial-700 text-on-surface text-xs rounded-lg p-2 outline-none cursor-pointer focus:border-primary"
                   >
                     <option value="">-- Escolha o aluno --</option>
                     {students.map(s => <option key={s.id} value={s.id}>{s.name} (RA: {s.ra})</option>)}
@@ -1655,7 +1699,7 @@ export function EvaluationPanel() {
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 hover:border-industrial-600 transition-all flex flex-col justify-between shadow-xl space-y-4">
               <div className="space-y-2">
                 <div className="w-10 h-10 bg-indigo-500/10 border border-indigo-500/20 rounded-xl flex items-center justify-center text-indigo-400"><Upload size={20} /></div>
-                <h4 className="font-bold text-white text-sm">Dossiê Digital de Evidências</h4>
+                <h4 className="font-bold text-on-surface text-sm">Dossiê Digital de Evidências</h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Documentação visual que lista os arquivos operacionais, fotos e relatórios anexados pelos estudantes como comprovação física das capacidades desenvolvidas.
                 </p>
@@ -1665,7 +1709,7 @@ export function EvaluationPanel() {
                   setActiveReportType('dossie');
                   setTimeout(() => window.print(), 150);
                 }}
-                className="w-full py-2.5 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 hover:text-white text-slate-300 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                className="w-full py-2.5 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 hover:text-on-surface text-on-surface-variant text-xs font-bold rounded-xl transition-all cursor-pointer"
               >
                 Gerar Dossiê de Evidências
               </button>
@@ -1674,8 +1718,8 @@ export function EvaluationPanel() {
             {/* Opção 4: Registro de Critérios Integrado */}
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 hover:border-industrial-600 transition-all flex flex-col justify-between shadow-xl space-y-4">
               <div className="space-y-2">
-                <div className="w-10 h-10 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center justify-center text-emerald-400"><ClipboardList size={20} /></div>
-                <h4 className="font-bold text-white text-sm">Registro de Critérios MSEP Integrado</h4>
+                <div className="w-10 h-10 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center justify-center text-emerald-700"><ClipboardList size={20} /></div>
+                <h4 className="font-bold text-on-surface text-sm">Registro de Critérios MSEP Integrado</h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Matriz oficial do Plano de Ensino vinculando cada capacidade e critério pedagógico com o conceito atingido por todos os alunos da turma.
                 </p>
@@ -1685,7 +1729,7 @@ export function EvaluationPanel() {
                   setActiveReportType('criterios');
                   setTimeout(() => window.print(), 150);
                 }}
-                className="w-full py-2.5 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 hover:text-white text-slate-300 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                className="w-full py-2.5 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 hover:text-on-surface text-on-surface-variant text-xs font-bold rounded-xl transition-all cursor-pointer"
               >
                 Gerar Registro de Critérios
               </button>
@@ -1695,7 +1739,7 @@ export function EvaluationPanel() {
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 hover:border-industrial-600 transition-all flex flex-col justify-between shadow-xl space-y-4">
               <div className="space-y-2">
                 <div className="w-10 h-10 bg-primary/10 border border-primary/20 rounded-xl flex items-center justify-center text-primary"><Sparkles size={20} /></div>
-                <h4 className="font-bold text-white text-sm">Parecer Analítico da Sentry AI (A4 Limpo)</h4>
+                <h4 className="font-bold text-on-surface text-sm">Parecer Analítico da Sentry AI (A4 Limpo)</h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Gere um parecer analítico profundo via Inteligência Artificial mapeando alunos em risco crítico de rendimento, competências afetadas e um plano de intervenção pedagógica claro.
                 </p>
@@ -1722,7 +1766,7 @@ export function EvaluationPanel() {
             <div className="bg-industrial-850 border border-industrial-700 rounded-2xl p-6 shadow-xl space-y-4 animate-in fade-in duration-300">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-industrial-700 pb-3">
                 <div>
-                  <h4 className="font-bold text-white text-sm uppercase tracking-wider flex items-center gap-2">
+                  <h4 className="font-bold text-on-surface text-sm uppercase tracking-wider flex items-center gap-2">
                     <Sparkles className="text-primary" size={16} />
                     Parecer Pedagógico Elaborado
                   </h4>
@@ -1733,7 +1777,7 @@ export function EvaluationPanel() {
                     onClick={() => {
                       setAiReportText('');
                     }}
-                    className="flex-1 sm:flex-initial px-4 py-2 bg-industrial-900 border border-industrial-750 hover:bg-industrial-750 text-slate-400 hover:text-slate-200 text-xs font-semibold rounded-xl transition-all cursor-pointer"
+                    className="flex-1 sm:flex-initial px-4 py-2 bg-industrial-900 border border-industrial-750 hover:bg-industrial-750 text-slate-400 hover:text-on-surface text-xs font-semibold rounded-xl transition-all cursor-pointer"
                   >
                     Limpar
                   </button>
@@ -1752,7 +1796,7 @@ export function EvaluationPanel() {
                 </div>
               </div>
               
-              <div className="bg-industrial-900 border border-industrial-750 p-6 rounded-xl overflow-y-auto max-h-[500px] custom-scrollbar text-slate-300 space-y-4 font-sans preview-report-container">
+              <div className="bg-industrial-900 border border-industrial-750 p-6 rounded-xl overflow-y-auto max-h-[500px] custom-scrollbar text-on-surface-variant space-y-4 font-sans preview-report-container">
                 <style>{`
                   .preview-report-container h1 { color: #ffffff !important; border-color: #334155 !important; }
                   .preview-report-container h2 { color: #f1f5f9 !important; }
@@ -1783,7 +1827,7 @@ export function EvaluationPanel() {
           ) : !activeAssessmentPlan ? (
             <div className="bg-industrial-800 p-16 border border-industrial-700 rounded-2xl text-center shadow-xl space-y-4">
               <AlertCircle size={48} className="mx-auto text-amber-500 animate-pulse" />
-              <h3 className="text-base font-bold text-white uppercase">Plano de Ensino Não Localizado</h3>
+              <h3 className="text-base font-bold text-on-surface uppercase">Plano de Ensino Não Localizado</h3>
               <p className="text-slate-400 text-xs max-w-sm mx-auto leading-relaxed">
                 Não encontramos um plano de ensino estruturado para o módulo <strong className="text-primary">{activeModule?.name}</strong> no banco de dados. 
                 Crie o plano na tela de <strong>Unidades Curriculares</strong> primeiro para que possamos sincronizar os critérios de avaliação com os alunos.
@@ -1796,7 +1840,7 @@ export function EvaluationPanel() {
               {/* Plano Top Actions */}
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-industrial-700 pb-4">
                 <div>
-                  <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-on-surface uppercase tracking-wider flex items-center gap-2">
                     <BookOpen className="text-primary" size={18} />
                     Plano de Ensino & Avaliação Formativa
                   </h3>
@@ -1816,7 +1860,7 @@ export function EvaluationPanel() {
                       setActiveReportType('plano');
                       setTimeout(() => window.print(), 150);
                     }}
-                    className="flex-1 sm:flex-initial px-4 py-2 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 text-slate-300 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    className="flex-1 sm:flex-initial px-4 py-2 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 text-on-surface-variant rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                   >
                     <Printer size={13} />
                     Imprimir Plano
@@ -1826,15 +1870,15 @@ export function EvaluationPanel() {
 
               {/* Detalhes do Plano */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs bg-industrial-950/40 p-4 rounded-xl border border-industrial-750 font-mono">
-                <div><span className="text-slate-500 uppercase font-bold text-[9px] block">Escola:</span> <span className="text-white font-medium">{activeAssessmentPlan.schoolName}</span></div>
-                <div><span className="text-slate-500 uppercase font-bold text-[9px] block">Curso:</span> <span className="text-white font-medium">{activeAssessmentPlan.courseName}</span></div>
-                <div><span className="text-slate-500 uppercase font-bold text-[9px] block">Semestre:</span> <span className="text-white font-medium">{activeAssessmentPlan.semester}</span></div>
-                <div><span className="text-slate-500 uppercase font-bold text-[9px] block">Unidade Curricular:</span> <span className="text-white font-medium">{activeAssessmentPlan.unitName}</span></div>
+                <div><span className="text-slate-500 uppercase font-bold text-[9px] block">Escola:</span> <span className="text-on-surface font-medium">{activeAssessmentPlan.schoolName}</span></div>
+                <div><span className="text-slate-500 uppercase font-bold text-[9px] block">Curso:</span> <span className="text-on-surface font-medium">{activeAssessmentPlan.courseName}</span></div>
+                <div><span className="text-slate-500 uppercase font-bold text-[9px] block">Semestre:</span> <span className="text-on-surface font-medium">{activeAssessmentPlan.semester}</span></div>
+                <div><span className="text-slate-500 uppercase font-bold text-[9px] block">Unidade Curricular:</span> <span className="text-on-surface font-medium">{activeAssessmentPlan.unitName}</span></div>
               </div>
 
               <div className="space-y-3">
-                <h4 className="text-xs uppercase font-bold text-amber-400 tracking-wider font-mono">4. Situação de Aprendizagem Contextualizada</h4>
-                <p className="text-slate-300 text-xs leading-relaxed bg-industrial-900/60 p-4 rounded-xl border border-industrial-700/50">
+                <h4 className="text-xs uppercase font-bold text-tertiary tracking-wider font-mono">4. Situação de Aprendizagem Contextualizada</h4>
+                <p className="text-on-surface-variant text-xs leading-relaxed bg-industrial-900/60 p-4 rounded-xl border border-industrial-700/50">
                   {activeAssessmentPlan.learningContext}
                 </p>
               </div>
@@ -1857,16 +1901,16 @@ export function EvaluationPanel() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-industrial-700">
-                      {activeAssessmentPlan.tableRows.map((row: any, rIdx: number) => (
+                      {(activeAssessmentPlan.tableRows || []).map((row: FormativaTableRow, rIdx: number) => (
                         <tr key={rIdx} className="bg-industrial-800 hover:bg-industrial-750 transition-colors">
-                          <td className="p-3 border-r border-industrial-700 font-medium text-white">{row.capability}</td>
-                          <td className="p-3 border-r border-industrial-700 text-slate-300">{row.criterion}</td>
+                          <td className="p-3 border-r border-industrial-700 font-medium text-on-surface">{row.capability}</td>
+                          <td className="p-3 border-r border-industrial-700 text-on-surface-variant">{row.criterion}</td>
                           {students.map(s => {
                             const evalVal = row.studentEvaluations?.[s.id] || '';
                             const colorMap: Record<string, string> = {
-                              'D': 'text-amber-400 bg-amber-500/10 border-amber-500/20',
+                              'D': 'text-tertiary bg-amber-500/10 border-amber-500/20',
                               'S': 'text-blue-400 bg-blue-500/10 border-blue-500/20',
-                              'NS': 'text-red-400 bg-red-500/10 border-red-500/20'
+                              'NS': 'text-primary bg-red-500/10 border-red-500/20'
                             };
                             return (
                               <td key={s.id} className="p-3 border-r border-industrial-700 text-center font-bold font-mono">
@@ -1897,11 +1941,11 @@ export function EvaluationPanel() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-industrial-700 font-mono">
-                      {activeAssessmentPlan.rubricLevels?.map((level: any, lIdx: number) => (
+                      {activeAssessmentPlan.rubricLevels?.map((level, lIdx: number) => (
                         <tr key={lIdx} className="bg-industrial-800/40 hover:bg-industrial-800 transition-colors">
                           <td className="p-3 border-r border-industrial-700 text-center font-bold">{level.nivel}</td>
-                          <td className="p-3 border-r border-industrial-700 font-sans text-slate-300">{level.description}</td>
-                          <td className="p-3 border-r border-industrial-700 font-sans text-white font-bold">{level.type}</td>
+                          <td className="p-3 border-r border-industrial-700 font-sans text-on-surface-variant">{level.description}</td>
+                          <td className="p-3 border-r border-industrial-700 font-sans text-on-surface font-bold">{level.type}</td>
                           <td className="p-3 text-center text-primary font-bold">{level.grade}</td>
                         </tr>
                       ))}
@@ -1919,7 +1963,7 @@ export function EvaluationPanel() {
         <div className="space-y-6 print:hidden animate-in fade-in duration-300">
           <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 relative overflow-hidden shadow-xl">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
-            <h3 className="text-base font-bold text-white uppercase tracking-wider mb-2 flex items-center gap-2">
+            <h3 className="text-base font-bold text-on-surface uppercase tracking-wider mb-2 flex items-center gap-2">
               <Image className="text-primary" size={18} />
               Corretor Óptico & Scanner de Provas por IA
             </h3>
@@ -1931,7 +1975,7 @@ export function EvaluationPanel() {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Coluna 1: Configuração do Gabarito & Aluno */}
             <div className="lg:col-span-1 bg-industrial-800 border border-industrial-700 rounded-2xl p-6 shadow-xl space-y-5">
-              <h4 className="text-xs uppercase font-bold text-white tracking-wider font-mono border-b border-industrial-700 pb-2">
+              <h4 className="text-xs uppercase font-bold text-on-surface tracking-wider font-mono border-b border-industrial-700 pb-2">
                 1. Parâmetros da Avaliação
               </h4>
 
@@ -1941,7 +1985,7 @@ export function EvaluationPanel() {
                 <select
                   value={selectedStudentForScanner}
                   onChange={e => setSelectedStudentForScanner(e.target.value)}
-                  className="w-full bg-industrial-900 border border-industrial-700 text-white text-xs rounded-xl p-3 outline-none focus:border-primary cursor-pointer"
+                  className="w-full bg-industrial-900 border border-industrial-700 text-on-surface text-xs rounded-xl p-3 outline-none focus:border-primary cursor-pointer"
                 >
                   <option value="">-- Escolha o aluno --</option>
                   {students.map(s => <option key={s.id} value={s.id}>{s.name} (RA: {s.ra})</option>)}
@@ -1954,7 +1998,7 @@ export function EvaluationPanel() {
                 <select
                   value={selectedActivityForScanner}
                   onChange={e => setSelectedActivityForScanner(e.target.value)}
-                  className="w-full bg-industrial-900 border border-industrial-700 text-white text-xs rounded-xl p-3 outline-none focus:border-primary cursor-pointer"
+                  className="w-full bg-industrial-900 border border-industrial-700 text-on-surface text-xs rounded-xl p-3 outline-none focus:border-primary cursor-pointer"
                 >
                   <option value="">-- Escolha a atividade --</option>
                   {activities.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
@@ -1974,7 +2018,7 @@ export function EvaluationPanel() {
                           setScannerAnswerKey(prev => ({ ...prev, [nextId.toString()]: 'A' }));
                         }
                       }}
-                      className="px-2.5 py-1 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 text-slate-300 font-bold rounded text-[10px] cursor-pointer"
+                      className="px-2.5 py-1 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 text-on-surface-variant font-bold rounded text-[10px] cursor-pointer"
                       title="Adicionar Questão"
                     >
                       + Questão
@@ -1989,7 +2033,7 @@ export function EvaluationPanel() {
                           setScannerAnswerKey(updated);
                         }
                       }}
-                      className="px-2.5 py-1 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 text-red-400 font-bold rounded text-[10px] cursor-pointer"
+                      className="px-2.5 py-1 bg-industrial-900 border border-industrial-700 hover:bg-industrial-700 text-primary font-bold rounded text-[10px] cursor-pointer"
                       title="Remover Última Questão"
                     >
                       - Questão
@@ -2026,7 +2070,7 @@ export function EvaluationPanel() {
             {/* Coluna 2: Upload de Imagem / Câmera */}
             <div className="lg:col-span-1 bg-industrial-800 border border-industrial-700 rounded-2xl p-6 shadow-xl space-y-5 flex flex-col justify-between">
               <div className="space-y-4">
-                <h4 className="text-xs uppercase font-bold text-white tracking-wider font-mono border-b border-industrial-700 pb-2">
+                <h4 className="text-xs uppercase font-bold text-on-surface tracking-wider font-mono border-b border-industrial-700 pb-2">
                   2. Captura do Cartão-Resposta
                 </h4>
 
@@ -2054,7 +2098,7 @@ export function EvaluationPanel() {
                       <label className="flex flex-col items-center justify-center w-full aspect-[4/3] border-2 border-dashed border-industrial-700 hover:border-primary bg-industrial-900/40 rounded-xl cursor-pointer transition-colors group">
                         <div className="flex flex-col items-center justify-center pt-5 pb-6 text-center px-4">
                           <Upload className="w-10 h-10 text-slate-500 group-hover:text-primary mb-3 transition-colors" />
-                          <p className="text-xs text-slate-300 font-bold mb-1">Upload da Foto da Prova</p>
+                          <p className="text-xs text-on-surface-variant font-bold mb-1">Upload da Foto da Prova</p>
                           <p className="text-[10px] text-slate-500 font-mono">PNG, JPG ou JPEG até 5MB</p>
                         </div>
                         <input 
@@ -2098,7 +2142,7 @@ export function EvaluationPanel() {
             {/* Coluna 3: Resultados Detalhados */}
             <div className="lg:col-span-1 bg-industrial-800 border border-industrial-700 rounded-2xl p-6 shadow-xl space-y-4 flex flex-col justify-between">
               <div>
-                <h4 className="text-xs uppercase font-bold text-white tracking-wider font-mono border-b border-industrial-700 pb-2">
+                <h4 className="text-xs uppercase font-bold text-on-surface tracking-wider font-mono border-b border-industrial-700 pb-2">
                   3. Relatório de Correção
                 </h4>
 
@@ -2123,7 +2167,7 @@ export function EvaluationPanel() {
                     {/* Score / Grade */}
                     <div className="bg-industrial-900 border border-industrial-750 p-4 rounded-xl text-center space-y-2">
                       <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Aproveitamento Final</p>
-                      <p className="text-4xl font-extrabold text-white font-mono">{scannerResult.score} <span className="text-xs text-slate-500 font-normal">/ 100</span></p>
+                      <p className="text-4xl font-extrabold text-on-surface font-mono">{scannerResult.score} <span className="text-xs text-slate-500 font-normal">/ 100</span></p>
                       <div className="w-full bg-industrial-800 rounded-full h-2">
                         <div 
                           className={`h-2 rounded-full transition-all ${
@@ -2147,8 +2191,8 @@ export function EvaluationPanel() {
                               key={num} 
                               className={`flex justify-between items-center p-2 rounded border ${
                                 isCorrect 
-                                  ? 'bg-emerald-500/5 border-emerald-500/10 text-emerald-400' 
-                                  : 'bg-red-500/5 border-red-500/10 text-red-400'
+                                  ? 'bg-emerald-500/5 border-emerald-500/10 text-emerald-700' 
+                                  : 'bg-red-500/5 border-red-500/10 text-primary'
                               }`}
                             >
                               <span>Q{num}:</span>
@@ -2165,7 +2209,7 @@ export function EvaluationPanel() {
                     {scannerResult.feedback && (
                       <div className="space-y-1">
                         <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Notas de Análise da IA</p>
-                        <p className="text-xs text-slate-300 leading-relaxed bg-industrial-900/60 p-3 rounded-lg border border-industrial-750">
+                        <p className="text-xs text-on-surface-variant leading-relaxed bg-industrial-900/60 p-3 rounded-lg border border-industrial-750">
                           {scannerResult.feedback}
                         </p>
                       </div>

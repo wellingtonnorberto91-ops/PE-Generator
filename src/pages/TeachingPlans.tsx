@@ -1,8 +1,10 @@
+import { AppIcon } from '../components/ui/AppIcon';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { db, canUserViewPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { canUserViewPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { orderBy } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
+import { fetchScopedDocs } from '../services/firestoreAccess';
 
 interface Module {
   name: string;
@@ -30,21 +32,19 @@ export function TeachingPlans() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (access.loading) return;
+    let active = true;
     const fetchPlans = async () => {
       try {
-        const [querySnapshot, formativaSnap] = await Promise.all([
-          getDocs(query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'))),
-          getDocs(collection(db, 'assessments_formativa')),
+        const [data, formativaDocs] = await Promise.all([
+          fetchScopedDocs<Omit<TeachingPlan, 'id'>>('teaching_plans', access, [orderBy('startDate', 'desc')]),
+          fetchScopedDocs<{ planId?: string; unitName?: string }>('assessments_formativa', access),
         ]);
 
-        const data: TeachingPlan[] = [];
-        querySnapshot.forEach((docSnap) => {
-          data.push({ id: docSnap.id, ...docSnap.data() } as TeachingPlan);
-        });
+        if (!active) return;
 
         const fKeys = new Set<string>();
-        formativaSnap.forEach((docSnap) => {
-          const d = docSnap.data();
+        formativaDocs.forEach((d) => {
           if (d.planId && d.unitName) {
             fKeys.add(`${d.planId}::${d.unitName}`);
           }
@@ -55,12 +55,13 @@ export function TeachingPlans() {
       } catch (error) {
         console.error('Erro ao buscar planos de ensino:', error);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     fetchPlans();
-  }, []);
+    return () => { active = false; };
+  }, [access]);
 
   const hasModulePlan = (planId: string, mod: Module) => {
     return Boolean(mod.teachingPlan) || formativaKeys.has(`${planId}::${mod.name}`);
@@ -75,7 +76,7 @@ export function TeachingPlans() {
         <div className="flex flex-col gap-1 min-w-0">
           <div className="flex items-center gap-space-xs flex-wrap">
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed text-primary font-label-sm font-bold uppercase tracking-wider">
-              <span className="material-symbols-outlined text-[14px]">verified</span>
+              <AppIcon name="verified" className="text-[14px]" />
               Planejamento Docente
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
@@ -97,7 +98,7 @@ export function TeachingPlans() {
             onClick={() => navigate('/schedules')}
             className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md transition-colors shadow-sm cursor-pointer"
           >
-            <span className="material-symbols-outlined text-tertiary text-[1.125rem]">event_note</span>
+            <AppIcon name="event_note" className="text-tertiary text-[1.125rem]" />
             <span>Ver Cronogramas Gantt</span>
           </button>
           <button
@@ -105,7 +106,7 @@ export function TeachingPlans() {
             onClick={() => navigate('/classes')}
             className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md font-bold transition-all shadow-md cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[1.125rem]">add_circle</span>
+            <AppIcon name="add_circle" className="text-[1.125rem]" />
             <span>+ Nova Turma</span>
           </button>
         </div>
@@ -191,9 +192,7 @@ export function TeachingPlans() {
                                   : 'bg-tertiary-fixed text-on-tertiary-fixed'
                               }`}
                             >
-                              <span className="material-symbols-outlined text-[1.1rem]">
-                                {hasPlan ? 'task_alt' : 'pending_actions'}
-                              </span>
+                              <AppIcon name={hasPlan ? 'task_alt' : 'pending_actions'} className="text-[1.1rem]" />
                             </div>
                             <div className="min-w-0">
                               <div className="font-title-md text-on-surface truncate">{module.name}</div>
@@ -210,9 +209,7 @@ export function TeachingPlans() {
                                 : 'bg-primary-container hover:bg-primary text-on-primary-container shadow-xs'
                             }`}
                           >
-                            <span className="material-symbols-outlined text-[15px]">
-                              {hasPlan ? 'edit_document' : 'auto_awesome'}
-                            </span>
+                            <AppIcon name={hasPlan ? 'edit_document' : 'auto_awesome'} className="text-[15px]" />
                             {hasPlan ? 'Visualizar / Editar' : 'Gerar com IA'}
                           </button>
                         </div>

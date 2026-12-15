@@ -6,21 +6,23 @@ import {
   testAndSyncAIEngine,
   subscribeToActiveModel,
   DEFAULT_MSEP_DIRECTIVE,
+  DEFAULT_PRIMARY_MODEL,
+  isLegacyGeminiModelId,
   type DiscoveredGeminiModel,
   type AISystemSettings,
 } from '../../features/ai-core/gemini';
-import { showToast } from '../ui/Toast';
+import { showToast } from '../ui/toastBus';
 import { Sparkles, RefreshCw, CheckCircle2, Save, Cpu, Zap } from 'lucide-react';
 
 export function AIGovernanceCard() {
   const [settings, setSettings] = useState<AISystemSettings>({
     selectionMode: 'auto_latest',
-    preferredModel: 'gemini-2.5-flash',
+    preferredModel: DEFAULT_PRIMARY_MODEL,
     customMsepDirective: DEFAULT_MSEP_DIRECTIVE,
     injectLiveContext: true,
   });
   const [models, setModels] = useState<DiscoveredGeminiModel[]>([]);
-  const [activeModel, setActiveModel] = useState<string>('gemini-2.5-flash');
+  const [activeModel, setActiveModel] = useState<string>(DEFAULT_PRIMARY_MODEL);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -34,13 +36,20 @@ export function AIGovernanceCard() {
     Promise.all([getAISettings(true), discoverAvailableGeminiModels(false)])
       .then(([loadedSettings, catalog]) => {
         if (!mounted) return;
-        setSettings(loadedSettings);
+        const latestId = catalog[0]?.id || DEFAULT_PRIMARY_MODEL;
+        const resolvedPreferred = isLegacyGeminiModelId(loadedSettings.preferredModel)
+          ? latestId
+          : loadedSettings.preferredModel;
+        const resolvedActive = isLegacyGeminiModelId(loadedSettings.activeModel)
+          ? latestId
+          : loadedSettings.activeModel || latestId;
+        setSettings({
+          ...loadedSettings,
+          preferredModel: resolvedPreferred,
+          activeModel: resolvedActive,
+        });
         setModels(catalog);
-        if (loadedSettings.activeModel) {
-          setActiveModel(loadedSettings.activeModel);
-        } else if (catalog.length > 0) {
-          setActiveModel(catalog[0].id);
-        }
+        setActiveModel(resolvedActive);
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -66,7 +75,7 @@ export function AIGovernanceCard() {
           : `Catálogo sincronizado em modo simulação (${result.activeModel}).`,
         'success'
       );
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error(e);
       showToast('Falha ao testar/sincronizar o motor de IA.', 'error');
     } finally {

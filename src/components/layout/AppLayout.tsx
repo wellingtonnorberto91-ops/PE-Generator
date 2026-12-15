@@ -1,18 +1,20 @@
+import { AppIcon } from '../ui/AppIcon';
 import { useState, useEffect } from 'react';
-import { Outlet, useNavigate, NavLink, useLocation } from 'react-router-dom';
-import { auth, SUPER_ADMIN_EMAIL } from '../../firebase/config';
+import { Outlet, Navigate, useNavigate, NavLink, useLocation } from 'react-router-dom';
+import { auth, hasValidConfig, SUPER_ADMIN_EMAIL } from '../../firebase/config';
 import { signOut } from 'firebase/auth';
 import { useAuthAccess } from '../../hooks/useAdmin';
-import { subscribeToActiveModel, discoverAvailableGeminiModels } from '../../features/ai-core/gemini';
+import { subscribeToActiveModel, discoverAvailableGeminiModels, DEFAULT_PRIMARY_MODEL } from '../../features/ai-core/gemini';
 
 export function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { isAdmin, profile, canEdit, email } = useAuthAccess();
+  const { isAdmin, profile, loading, canEdit, email } = useAuthAccess();
   const [isEvaluationOpen, setIsEvaluationOpen] = useState(location.pathname.startsWith('/evaluation'));
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [activeAiModel, setActiveAiModel] = useState('gemini-2.5-flash');
+  const [activeAiModel, setActiveAiModel] = useState(DEFAULT_PRIMARY_MODEL);
+  const effectiveEvaluationOpen = isEvaluationOpen || location.pathname.startsWith('/evaluation');
 
   useEffect(() => {
     const unsub = subscribeToActiveModel(setActiveAiModel);
@@ -26,18 +28,20 @@ export function AppLayout() {
     root.classList.remove('theme-light');
   }, []);
 
-  useEffect(() => {
-    if (location.pathname.startsWith('/evaluation')) {
-      setIsEvaluationOpen(true);
-    }
-    setIsMobileMenuOpen(false);
-  }, [location.pathname]);
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-surface flex flex-col items-center justify-center gap-3 text-on-surface">
+        <div className="w-9 h-9 border-2 border-primary/25 border-t-primary rounded-full animate-spin" />
+        <span className="font-label-sm text-secondary uppercase tracking-wider">
+          Verificando autenticação...
+        </span>
+      </div>
+    );
+  }
 
-  useEffect(() => {
-    if (profile && !isAdmin && (profile.status === 'pending' || profile.status === 'blocked')) {
-      navigate('/login', { replace: true });
-    }
-  }, [profile, isAdmin, navigate]);
+  if (!profile || (!isAdmin && (profile.status === 'pending' || profile.status === 'blocked'))) {
+    return <Navigate to="/login" replace />;
+  }
 
   const isSubTabActive = (tabName: string) => {
     const searchParams = new URLSearchParams(location.search);
@@ -47,8 +51,12 @@ export function AppLayout() {
 
   const handleLogout = async () => {
     try {
-      await signOut(auth);
-      navigate('/login');
+      if (hasValidConfig && auth) {
+        await signOut(auth);
+      } else if (auth?.signOut) {
+        await auth.signOut();
+      }
+      navigate('/login', { replace: true });
     } catch (error) {
       console.error('Erro ao sair:', error);
     }
@@ -117,7 +125,7 @@ export function AppLayout() {
               onClick={() => setIsMobileMenuOpen(false)}
               className="lg:hidden p-1 text-secondary hover:text-on-surface"
             >
-              <span className="material-symbols-outlined text-[1.25rem]">close</span>
+              <AppIcon name="close" className="text-[1.25rem]" />
             </button>
           </div>
 
@@ -125,32 +133,32 @@ export function AppLayout() {
           <div className="px-space-sm py-space-sm">
             <nav className="flex flex-col gap-1">
               <NavLink to="/" className={navItemClass} end>
-                <span className="material-symbols-outlined text-[1.25rem]">dashboard</span>
+                <AppIcon name="dashboard" className="text-[1.25rem]" />
                 <span className="font-label-md truncate">Visão Geral / Painel</span>
               </NavLink>
 
               <NavLink to="/classes" className={navItemClass}>
-                <span className="material-symbols-outlined text-[1.25rem]">badge</span>
+                <AppIcon name="badge" className="text-[1.25rem]" />
                 <span className="font-label-md truncate">Turmas &amp; Matrículas</span>
               </NavLink>
 
               <NavLink to="/units" className={navItemClass}>
-                <span className="material-symbols-outlined text-[1.25rem]">account_tree</span>
+                <AppIcon name="account_tree" className="text-[1.25rem]" />
                 <span className="font-label-md truncate">Unidades Curriculares</span>
               </NavLink>
 
               <NavLink to="/teaching-plans" className={navItemClass}>
-                <span className="material-symbols-outlined text-[1.25rem]">menu_book</span>
+                <AppIcon name="menu_book" className="text-[1.25rem]" />
                 <span className="font-label-md truncate">Planos de Ensino</span>
               </NavLink>
 
               <NavLink to="/schedules" className={navItemClass}>
-                <span className="material-symbols-outlined text-[1.25rem]">event_note</span>
+                <AppIcon name="event_note" className="text-[1.25rem]" />
                 <span className="font-label-md truncate">Cronogramas &amp; Diário</span>
               </NavLink>
 
               <NavLink to="/calendars" className={navItemClass}>
-                <span className="material-symbols-outlined text-[1.25rem]">calendar_month</span>
+                <AppIcon name="calendar_month" className="text-[1.25rem]" />
                 <span className="font-label-md truncate">Calendário Escolar</span>
               </NavLink>
 
@@ -158,7 +166,7 @@ export function AppLayout() {
               <div className="space-y-1">
                 <button
                   type="button"
-                  onClick={() => setIsEvaluationOpen(!isEvaluationOpen)}
+                  onClick={() => setIsEvaluationOpen((prev) => !prev)}
                   className={`w-full flex items-center justify-between px-space-sm py-2 rounded-lg transition-all cursor-pointer ${
                     location.pathname.startsWith('/evaluation')
                       ? 'bg-primary-container text-on-primary-container font-semibold shadow-sm'
@@ -166,15 +174,13 @@ export function AppLayout() {
                   }`}
                 >
                   <div className="flex items-center gap-space-sm min-w-0">
-                    <span className="material-symbols-outlined text-[1.25rem]">analytics</span>
+                    <AppIcon name="analytics" className="text-[1.25rem]" />
                     <span className="font-label-md truncate">Desempenho &amp; Avaliações</span>
                   </div>
-                  <span className="material-symbols-outlined text-[1rem]">
-                    {isEvaluationOpen ? 'expand_less' : 'expand_more'}
-                  </span>
+                  <AppIcon name={effectiveEvaluationOpen ? 'expand_less' : 'expand_more'} className="text-[1rem]" />
                 </button>
 
-                {isEvaluationOpen && (
+                {effectiveEvaluationOpen && (
                   <div className="pl-7 pr-1 py-1 space-y-1 border-l border-outline-variant/40 ml-4">
                     {[
                       { tab: 'atividades', label: 'Desafios Práticos' },
@@ -202,7 +208,7 @@ export function AppLayout() {
               {/* Exclusivo Administrador Único */}
               {isAdmin && (
                 <NavLink to="/admin" className={navItemClass}>
-                  <span className="material-symbols-outlined text-[1.25rem]">shield</span>
+                  <AppIcon name="shield" className="text-[1.25rem]" />
                   <span className="font-label-md truncate">Configurações &amp; Admin</span>
                 </NavLink>
               )}
@@ -224,7 +230,7 @@ export function AppLayout() {
             title="Motor de Inteligência Artificial Evergreen ativo (auto-atualizável)"
           >
             <span className="font-label-sm flex items-center gap-1 text-[10px]">
-              <span className="material-symbols-outlined text-[0.8rem]">auto_awesome</span>
+              <AppIcon name="auto_awesome" className="text-[0.8rem]" />
               Sentry AI
             </span>
             <span className="font-mono font-bold text-[10px] truncate max-w-[125px]">
@@ -244,12 +250,10 @@ export function AppLayout() {
               onClick={() => setIsMobileMenuOpen(true)}
               className="lg:hidden p-2 rounded-lg text-on-surface-variant hover:bg-surface-container"
             >
-              <span className="material-symbols-outlined text-[1.25rem]">menu</span>
+              <AppIcon name="menu" className="text-[1.25rem]" />
             </button>
             <form onSubmit={handleSearchSubmit} className="relative w-full">
-              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[1.125rem]">
-                search
-              </span>
+              <AppIcon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary text-[1.125rem]" />
               <input
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
@@ -262,9 +266,9 @@ export function AppLayout() {
 
           <div className="flex items-center gap-3 sm:gap-space-md">
             <div className="hidden xl:flex items-center gap-1.5 px-space-sm py-1.5 bg-surface-container rounded-lg border border-outline-variant/30 text-on-surface">
-              <span className="material-symbols-outlined text-secondary text-[1.125rem]">calendar_today</span>
+              <AppIcon name="calendar_today" className="text-secondary text-[1.125rem]" />
               <span className="font-label-sm font-semibold">Ano Letivo 2026 • Semestre Vigente</span>
-              <span className="material-symbols-outlined text-secondary text-[1rem]">expand_more</span>
+              <AppIcon name="expand_more" className="text-secondary text-[1rem]" />
             </div>
 
             <button
@@ -273,7 +277,7 @@ export function AppLayout() {
               className="relative p-2 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
               title={isAdmin ? 'Verificar aprovações e alertas' : 'Verificar cronograma e chamadas'}
             >
-              <span className="material-symbols-outlined text-[1.25rem]">notifications</span>
+              <AppIcon name="notifications" className="text-[1.25rem]" />
               <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-primary rounded-full ring-2 ring-surface-container-lowest"></span>
             </button>
 
@@ -297,7 +301,7 @@ export function AppLayout() {
                 className="ml-1 p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors cursor-pointer"
                 title="Sair do sistema"
               >
-                <span className="material-symbols-outlined text-[1.15rem]">logout</span>
+                <AppIcon name="logout" className="text-[1.15rem]" />
               </button>
             </div>
           </div>

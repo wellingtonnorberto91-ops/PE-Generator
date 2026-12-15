@@ -1,11 +1,14 @@
-import { useState, useEffect } from 'react';
-import { db } from '../../firebase/config';
-import { collection, getDocs, query, where, addDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
-import { generateCriteriaWithMethodology, generateLearningSituationsAI, generateTeachingPlanAI } from '../../features/ai-core/gemini';
+import { useState, useEffect, useRef } from 'react';
+import { db, isFirestoreReady } from '../../firebase/config';
+import { collection, where, addDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
+import { useAuthAccess } from '../../hooks/useAdmin';
+import { fetchScopedDocs, withOwnerMetadata } from '../../services/firestoreAccess';
+import { generateCriteriaWithMethodology, generateLearningSituationsAI, generateTeachingPlanAI, type DidacticStrategy } from '../../features/ai-core/gemini';
+import type { FormativaDoc, TeachingPlan, Module as SharedModule } from '../../types';
 import { calculateEndDate } from '../../features/calendar/engine';
 import { SentryCopilot } from '../layout/SentryCopilot';
 import { Dropzone } from '../ui/Dropzone';
-import { showToast } from '../ui/Toast';
+import { showToast } from '../ui/toastBus';
 import { X, Sparkles, Save, Loader2, Plus, Trash2, ClipboardList } from 'lucide-react';
 
 interface Module {
@@ -57,6 +60,7 @@ const default12Levels = [
 ];
 
 export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planId }: Props) {
+  const access = useAuthAccess();
   const [schoolName, setSchoolName] = useState('Escola Técnica Sentry');
   const [unitName, setUnitName] = useState(module.name);
   const [semester, setSemester] = useState('1º Semestre');
@@ -108,7 +112,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
   const [aulasPerDay, setAulasPerDay] = useState(4);
   const [aulaDurationMinutes, setAulaDurationMinutes] = useState(60);
   const [selectedDays, setSelectedDays] = useState<number[]>([1, 2, 3, 4, 5]);
-  const [planejamentoDidatico, setPlanejamentoDidatico] = useState<any[]>([]);
+  const [planejamentoDidatico, setPlanejamentoDidatico] = useState<DidacticStrategy[]>([]);
   const hoursPerDay = (aulasPerDay * aulaDurationMinutes) / 60;
 
   const weekDays = [
@@ -225,57 +229,63 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
     }
   };
 
-  // Fetch students of this class
+  const autoGenerateRef = useRef(handleGenerateCompletePlan);
   useEffect(() => {
-    if (!isOpen || !planId) return;
+    autoGenerateRef.current = handleGenerateCompletePlan;
+  });
+
+  // Fetch students of this class (RBAC scoped)
+  useEffect(() => {
+    if (!isOpen || !planId || access.loading) return;
     const fetchStudents = async () => {
       setLoadingStudents(true);
       try {
-        const q = query(collection(db, 'students'), where('classId', '==', planId));
-        const snap = await getDocs(q);
-        const list: Student[] = [];
-        snap.forEach(d => {
-          list.push({ id: d.id, ...d.data() } as Student);
-        });
+        const list = await fetchScopedDocs<Omit<Student, 'id'>>('students', access, [
+          where('classId', '==', planId),
+        ]);
         list.sort((a, b) => a.name.localeCompare(b.name));
         setStudents(list);
 
         // Buscar feriados e informações da turma
-        const planSnap = await getDoc(doc(db, 'teaching_plans', planId));
         let msepCapacities: string[] = [];
         let msepKnowledge: string[] = [];
-        if (planSnap.exists()) {
-          const planData = planSnap.data();
-          if (planData.msep) {
-            msepCapacities = planData.msep.capacidadesTecnicas || [];
-            msepKnowledge = planData.msep.conhecimentos || [];
+        if (isFirestoreReady() && db) {
+          const planSnap = await getDoc(doc(db, 'teaching_plans', planId));
+          if (planSnap.exists()) {
+            const planData = planSnap.data();
+            if (planData.msep) {
+              msepCapacities = planData.msep.capacidadesTecnicas || [];
+              msepKnowledge = planData.msep.conhecimentos || [];
+            }
+            setStartDate(planData.startDate || '');
+            const savedHours = planData.hoursPerDay || 4;
+            setAulasPerDay(planData.aulasPerDay || savedHours);
+            setAulaDurationMinutes(planData.aulaDurationMinutes || 60);
+            setSelectedDays(planData.classDays || [1, 2, 3, 4, 5]);
           }
-          setStartDate(planData.startDate || '');
-          const savedHours = planData.hoursPerDay || 4;
-          setAulasPerDay(planData.aulasPerDay || savedHours);
-          setAulaDurationMinutes(planData.aulaDurationMinutes || 60);
-          setSelectedDays(planData.classDays || [1, 2, 3, 4, 5]);
         }
 
-        // Buscar plano formativa existente para carregar dados salvos
-        const formativaQuery = query(
-          collection(db, 'assessments_formativa'),
+        // Buscar plano formativa existente para carregar dados salvos (RBAC scoped)
+        const formativaDocs = await fetchScopedDocs<Omit<FormativaDoc, 'id'>>('assessments_formativa', access, [
           where('planId', '==', planId),
-          where('unitName', '==', module.name)
-        );
-        const formativaSnap = await getDocs(formativaQuery);
-        if (!formativaSnap.empty) {
-          const savedData = formativaSnap.docs[0].data();
+          where('unitName', '==', module.name),
+        ]);
+        if (formativaDocs.length > 0) {
+          const savedData = formativaDocs[0];
           setSchoolName(savedData.schoolName || 'Escola Técnica Sentry');
           setUnitName(savedData.unitName || module.name);
           setSemester(savedData.semester || '1º Semestre');
           setLearningContext(savedData.learningContext || '');
           setCapabilities(savedData.capabilities || []);
           setKnowledgeList(savedData.knowledgeList || []);
-          setTableRows(savedData.tableRows || []);
+          setTableRows((savedData.tableRows || []).map((r) => ({
+            capability: r.capability,
+            criterion: r.criterion,
+            studentEvaluations: r.studentEvaluations || {},
+          })));
           setRubricLevels(savedData.rubricLevels || default12Levels);
           setSubjectName(savedData.subjectName || '');
-          setPlanejamentoDidatico(savedData.planejamentoDidatico || []);
+          setPlanejamentoDidatico((savedData.planejamentoDidatico as DidacticStrategy[]) || []);
         } else {
           const initialCaps = module.technicalCapabilities || module.capacidadesTecnicas || (msepCapacities.length > 0 ? msepCapacities : []);
           const initialKnow = module.knowledge || module.conhecimentos || (msepKnowledge.length > 0 ? msepKnowledge : []);
@@ -296,7 +306,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
 
           // Disparar auto-geração apenas se não houver plano salvo anterior
           if (initialCaps.length > 0) {
-            handleGenerateCompletePlan(initialCaps, initialKnow, list);
+            void autoGenerateRef.current(initialCaps, initialKnow, list);
           }
         }
       } catch (e) {
@@ -305,26 +315,25 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
         setLoadingStudents(false);
       }
     };
-    fetchStudents();
-  }, [isOpen, planId, module]);
+    void fetchStudents();
+  }, [isOpen, planId, module, access]);
 
-  // Buscar metodologias e planos pré-existentes
+  // Buscar metodologias e planos pré-existentes (RBAC scoped)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || access.loading) return;
     const fetchExistingPlans = async () => {
       setLoadingExistingPlans(true);
       try {
         const plansList: Array<{ id: string; type: 'assessment' | 'plan'; label: string; text: string }> = [];
 
         // 1. Buscar da coleção assessments_formativa
-        const assessmentsSnap = await getDocs(collection(db, 'assessments_formativa'));
-        assessmentsSnap.forEach(d => {
-          const data = d.data();
+        const assessmentsDocs = await fetchScopedDocs<Omit<FormativaDoc, 'id'>>('assessments_formativa', access);
+        assessmentsDocs.forEach(data => {
           const rows = data.tableRows || [];
-          const criteriaText = rows.map((r: { capability: string; criterion: string }) => `- ${r.capability}: ${r.criterion}`).join('\n');
+          const criteriaText = rows.map((r) => `- ${r.capability}: ${r.criterion}`).join('\n');
           if (criteriaText.trim()) {
             plansList.push({
-              id: d.id,
+              id: data.id,
               type: 'assessment',
               label: `${data.schoolName || 'Escola'} - ${data.courseName || 'Curso'} (${data.unitName || 'UC'}) [Anterior]`,
               text: `Critérios e Capacidades Utilizados:\n${criteriaText}`
@@ -333,9 +342,8 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
         });
 
         // 2. Buscar da coleção teaching_plans
-        const teachingPlansSnap = await getDocs(collection(db, 'teaching_plans'));
-        teachingPlansSnap.forEach(d => {
-          const data = d.data();
+        const teachingPlansDocs = await fetchScopedDocs<Omit<TeachingPlan, 'id'>>('teaching_plans', access);
+        teachingPlansDocs.forEach(data => {
           let msepText = '';
           if (data.msep) {
             const m = data.msep;
@@ -348,7 +356,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
           }
           if (msepText.trim()) {
             plansList.push({
-              id: d.id,
+              id: data.id,
               type: 'plan',
               label: `${data.name || 'Sem nome'} [Plano de Curso]`,
               text: msepText
@@ -366,32 +374,29 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
         setLoadingExistingPlans(false);
       }
     };
-    fetchExistingPlans();
-  }, [isOpen]);
+    void fetchExistingPlans();
+  }, [isOpen, access]);
 
-  // Buscar rubricas reutilizáveis do Firestore
+  // Buscar rubricas reutilizáveis do Firestore (RBAC scoped)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || access.loading) return;
     const fetchRubrics = async () => {
       try {
-        const snap = await getDocs(collection(db, 'reusable_rubrics'));
-        const list: Array<{ id: string; name: string; subject: string; levels: Array<{ nivel: number; description: string; type: string; grade: number }> }> = [];
-        snap.forEach(d => {
-          const rData = d.data() as { name?: string; subject?: string; levels?: Array<{ nivel: number; description: string; type: string; grade: number }> };
-          list.push({
-            id: d.id,
+        const docs = await fetchScopedDocs<{ name?: string; subject?: string; levels?: Array<{ nivel: number; description: string; type: string; grade: number }> }>('reusable_rubrics', access);
+        setReusableRubrics(
+          docs.map(rData => ({
+            id: rData.id,
             name: rData.name || '',
             subject: rData.subject || '',
             levels: rData.levels || []
-          });
-        });
-        setReusableRubrics(list);
+          }))
+        );
       } catch (e) {
         console.error("Erro ao buscar rubricas", e);
       }
     };
-    fetchRubrics();
-  }, [isOpen]);
+    void fetchRubrics();
+  }, [isOpen, access]);
 
   const [isGeneratingSituation, setIsGeneratingSituation] = useState(false);
 
@@ -505,32 +510,37 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
     }
     setSaving(true);
     try {
+      if (!isFirestoreReady() || !db) {
+        showToast('Modo local sem Firebase configurado.', 'info');
+        return;
+      }
       // 1. Salvar o Plano de Ensino MSEP (Criar ou Atualizar)
-      const formativaQuery = query(
-        collection(db, 'assessments_formativa'),
+      const formativaDocs = await fetchScopedDocs<{ id: string }>('assessments_formativa', access, [
         where('planId', '==', planId),
-        where('unitName', '==', unitName)
-      );
-      const formativaSnap = await getDocs(formativaQuery);
+        where('unitName', '==', unitName),
+      ]);
       
-      const dataToSave = {
-        planId,
-        schoolName,
-        courseName,
-        unitName,
-        semester,
-        learningContext,
-        capabilities,
-        knowledgeList,
-        tableRows,
-        rubricLevels,
-        subjectName,
-        planejamentoDidatico,
-        updatedAt: new Date()
-      };
+      const dataToSave = withOwnerMetadata(
+        {
+          planId,
+          schoolName,
+          courseName,
+          unitName,
+          semester,
+          learningContext,
+          capabilities,
+          knowledgeList,
+          tableRows,
+          rubricLevels,
+          subjectName,
+          planejamentoDidatico,
+          updatedAt: new Date(),
+        },
+        access
+      );
 
-      if (!formativaSnap.empty) {
-        const docRef = doc(db, 'assessments_formativa', formativaSnap.docs[0].id);
+      if (formativaDocs.length > 0) {
+        const docRef = doc(db, 'assessments_formativa', formativaDocs[0].id);
         await updateDoc(docRef, dataToSave);
       } else {
         await addDoc(collection(db, 'assessments_formativa'), {
@@ -545,8 +555,8 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
       if (planSnap.exists()) {
         const planData = planSnap.data();
         const totalHours = planData.totalHours || 120;
-        const existingModules = planData.modules || [];
-        const updatedModules = existingModules.map((m: any) => {
+        const existingModules: SharedModule[] = planData.modules || [];
+        const updatedModules = existingModules.map((m) => {
           if (m.name === module.name) {
             const totalH = m.hours || 60;
             const formH = Math.round(totalH * 0.75);
@@ -617,10 +627,9 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
 
         // Se há um Cronograma Logístico habilitado (aulas e datas), gera o término e atualiza a Turma
         if (startDate && selectedDays.length > 0 && aulasPerDay > 0) {
-          // Buscar feriados
-          const hSnap = await getDocs(collection(db, 'calendars'));
-          const holidaysList: string[] = [];
-          hSnap.forEach(d => holidaysList.push(d.data().date));
+          // Buscar feriados (RBAC scoped)
+          const hDocs = await fetchScopedDocs<{ date: string }>('calendars', access);
+          const holidaysList: string[] = hDocs.map(d => d.date).filter(Boolean);
 
           try {
             // Calcular término do cronograma
@@ -643,8 +652,9 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
               modules: updatedModules
             });
             showToast('Plano de Ensino salvo e sincronizado com o cronograma!', 'success');
-          } catch (calcError: any) {
-            showToast('Plano salvo, mas falha ao gerar cronograma: ' + calcError.message, 'error');
+          } catch (calcError: unknown) {
+            const msg = calcError instanceof Error ? calcError.message : String(calcError);
+            showToast('Plano salvo, mas falha ao gerar cronograma: ' + msg, 'error');
           }
         } else {
           await updateDoc(planRef, { modules: updatedModules });
@@ -703,28 +713,29 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
     }
     setSavingRubric(true);
     try {
-      const data = {
-        name: rubricName.trim(),
-        subject: subjectName.trim() || 'Geral',
-        levels: rubricLevels,
-        createdAt: new Date()
-      };
+      if (!isFirestoreReady() || !db) return;
+      const data = withOwnerMetadata(
+        {
+          name: rubricName.trim(),
+          subject: subjectName.trim() || 'Geral',
+          levels: rubricLevels,
+          createdAt: new Date(),
+        },
+        access
+      );
       await addDoc(collection(db, 'reusable_rubrics'), data);
       alert('Modelo de Rubrica salvo com sucesso na biblioteca do banco de dados!');
       
-      // Recarregar a lista
-      const snap = await getDocs(collection(db, 'reusable_rubrics'));
-      const list: Array<{ id: string; name: string; subject: string; levels: Array<{ nivel: number; description: string; type: string; grade: number }> }> = [];
-      snap.forEach(d => {
-        const rData = d.data() as { name?: string; subject?: string; levels?: Array<{ nivel: number; description: string; type: string; grade: number }> };
-        list.push({
-          id: d.id,
+      // Recarregar a lista (RBAC scoped)
+      const docs = await fetchScopedDocs<{ name?: string; subject?: string; levels?: Array<{ nivel: number; description: string; type: string; grade: number }> }>('reusable_rubrics', access);
+      setReusableRubrics(
+        docs.map(rData => ({
+          id: rData.id,
           name: rData.name || '',
           subject: rData.subject || '',
           levels: rData.levels || []
-        });
-      });
-      setReusableRubrics(list);
+        }))
+      );
     } catch (e) {
       console.error(e);
       alert('Erro ao salvar a rubrica no banco.');
@@ -752,7 +763,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
           <div className="flex items-center gap-3">
             <Sparkles className="text-primary animate-pulse" size={24} />
             <div>
-              <h2 className="text-xl font-bold text-white uppercase tracking-wider">Criação de Plano de Ensino por IA</h2>
+              <h2 className="text-xl font-bold text-on-surface uppercase tracking-wider">Criação de Plano de Ensino por IA</h2>
               <p className="text-xs text-slate-400 mt-1">{courseName} → <span className="text-primary font-semibold">{module.name}</span></p>
             </div>
           </div>
@@ -783,7 +794,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                 Regenerar Plano por IA
               </button>
             )}
-            <button onClick={onClose} className="p-2 hover:bg-industrial-700 rounded-lg text-slate-400 hover:text-white transition-colors">
+            <button onClick={onClose} className="p-2 hover:bg-industrial-700 rounded-lg text-slate-400 hover:text-on-surface transition-colors">
               <X size={20} />
             </button>
           </div>
@@ -793,7 +804,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
         <div className="flex-1 overflow-y-auto p-6 space-y-8 custom-scrollbar">
           {/* Informações Básicas */}
           <div className="bg-industrial-900/50 p-6 rounded-xl border border-industrial-700 space-y-4">
-            <h3 className="text-sm font-bold text-slate-300 uppercase tracking-widest border-b border-industrial-700 pb-2">1. Informações Básicas</h3>
+            <h3 className="text-sm font-bold text-on-surface-variant uppercase tracking-widest border-b border-industrial-700 pb-2">1. Informações Básicas</h3>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs uppercase font-bold text-slate-500 mb-1">Nome da Escola</label>
@@ -801,7 +812,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   type="text" 
                   value={schoolName} 
                   onChange={e => setSchoolName(e.target.value)} 
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-white focus:border-primary outline-none"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
                 />
               </div>
               <div>
@@ -810,7 +821,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   type="text" 
                   value={unitName} 
                   onChange={e => setUnitName(e.target.value)} 
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-white focus:border-primary outline-none"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
                 />
               </div>
               <div>
@@ -819,7 +830,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   type="text" 
                   value={semester} 
                   onChange={e => setSemester(e.target.value)} 
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-white focus:border-primary outline-none"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
                 />
               </div>
             </div>
@@ -831,7 +842,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   type="date" 
                   value={startDate} 
                   onChange={e => setStartDate(e.target.value)} 
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-white focus:border-primary outline-none [color-scheme:dark]"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none [color-scheme:dark]"
                 />
               </div>
               <div>
@@ -842,7 +853,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   max={15}
                   value={aulasPerDay} 
                   onChange={e => setAulasPerDay(Number(e.target.value))} 
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-white focus:border-primary outline-none"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
                 />
               </div>
               <div>
@@ -850,7 +861,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                 <select 
                   value={aulaDurationMinutes} 
                   onChange={e => setAulaDurationMinutes(Number(e.target.value))} 
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2.5 text-sm text-white focus:border-primary outline-none cursor-pointer"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2.5 text-sm text-on-surface focus:border-primary outline-none cursor-pointer"
                 >
                   <option value={45}>45 Minutos</option>
                   <option value={50}>50 Minutos</option>
@@ -883,7 +894,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Capacidades */}
             <div className="bg-industrial-900/50 p-6 rounded-xl border border-industrial-700 space-y-4">
-              <h3 className="text-sm font-bold text-amber-400 uppercase tracking-widest border-b border-industrial-700 pb-2">2. Fundamentos ou Capacidades Técnicas</h3>
+              <h3 className="text-sm font-bold text-tertiary uppercase tracking-widest border-b border-industrial-700 pb-2">2. Fundamentos ou Capacidades Técnicas</h3>
               
               <div className="flex gap-2">
                 <input 
@@ -891,7 +902,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   value={newCap} 
                   onChange={e => setNewCap(e.target.value)} 
                   placeholder="Nova capacidade..."
-                  className="flex-1 bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-white focus:border-primary outline-none"
+                  className="flex-1 bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-on-surface focus:border-primary outline-none"
                 />
                 <button onClick={handleAddCap} className="bg-primary hover:bg-blue-600 text-white p-2 rounded-lg transition-colors">
                   <Plus size={16} />
@@ -900,9 +911,9 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
 
               <div className="space-y-2 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
                 {capabilities.map((cap, i) => (
-                  <div key={i} className="flex justify-between items-center bg-industrial-900 p-2.5 rounded-lg border border-industrial-700 text-xs text-slate-300">
+                  <div key={i} className="flex justify-between items-center bg-industrial-900 p-2.5 rounded-lg border border-industrial-700 text-xs text-on-surface-variant">
                     <span>{cap}</span>
-                    <button onClick={() => handleRemoveCap(i)} className="text-red-500 hover:text-red-400 transition-colors">
+                    <button onClick={() => handleRemoveCap(i)} className="text-red-500 hover:text-primary transition-colors">
                       <Trash2 size={14} />
                     </button>
                   </div>
@@ -920,7 +931,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   value={newKnow} 
                   onChange={e => setNewKnow(e.target.value)} 
                   placeholder="Novo conhecimento..."
-                  className="flex-1 bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-white focus:border-primary outline-none"
+                  className="flex-1 bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-on-surface focus:border-primary outline-none"
                 />
                 <button onClick={handleAddKnow} className="bg-primary hover:bg-blue-600 text-white p-2 rounded-lg transition-colors">
                   <Plus size={16} />
@@ -929,12 +940,12 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
 
               <div className="space-y-2 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
                 {knowledgeList.map((know, i) => (
-                  <div key={i} className="flex justify-between items-center bg-industrial-900 p-2.5 rounded-lg border border-industrial-700 text-xs text-slate-300">
+                  <div key={i} className="flex justify-between items-center bg-industrial-900 p-2.5 rounded-lg border border-industrial-700 text-xs text-on-surface-variant">
                     <span className="flex items-center gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
                       <span>{know}</span>
                     </span>
-                    <button onClick={() => handleRemoveKnow(i)} className="text-red-500 hover:text-red-400 transition-colors shrink-0">
+                    <button onClick={() => handleRemoveKnow(i)} className="text-red-500 hover:text-primary transition-colors shrink-0">
                       <Trash2 size={14} />
                     </button>
                   </div>
@@ -946,7 +957,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
           {/* Situação de Aprendizagem */}
           <div className="bg-industrial-900/50 p-6 rounded-xl border border-industrial-700 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-industrial-700 pb-2">
-              <h3 className="text-sm font-bold text-slate-300 uppercase tracking-widest">4. Situação de Aprendizagem</h3>
+              <h3 className="text-sm font-bold text-on-surface-variant uppercase tracking-widest">4. Situação de Aprendizagem</h3>
               <button
                 type="button"
                 onClick={handleGenerateSituation}
@@ -972,7 +983,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                 value={learningContext} 
                 onChange={e => setLearningContext(e.target.value)} 
                 rows={5}
-                className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-white focus:border-primary outline-none resize-y"
+                className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none resize-y"
                 placeholder="Insira ou gere automaticamente com a IA uma Situação de Aprendizagem contextualizada para o módulo."
               />
             </div>
@@ -980,16 +991,16 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
           {/* 5. Tabela de Avaliação Formativa & Critérios */}
           <div className="bg-industrial-900/50 p-6 rounded-xl border border-industrial-700 space-y-6 overflow-hidden">
             <div className="flex justify-between items-center border-b border-industrial-700 pb-2">
-              <h3 className="text-sm font-bold text-slate-300 uppercase tracking-widest flex items-center gap-2">
+              <h3 className="text-sm font-bold text-on-surface-variant uppercase tracking-widest flex items-center gap-2">
                 <ClipboardList className="text-primary" size={16} />
                 5. Tabela de Avaliação Formativa & Critérios (Campos Editáveis)
               </h3>
-              <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded font-mono">Total de Alunos: {students.length}</span>
+              <span className="text-[10px] bg-emerald-500/10 text-emerald-700 border border-emerald-500/20 px-2 py-0.5 rounded font-mono">Total de Alunos: {students.length}</span>
             </div>
 
             {/* Painel de Metodologia de Referência & Customização Opcional */}
             <details className="group bg-industrial-950/40 border border-industrial-750 rounded-xl overflow-hidden print:hidden">
-              <summary className="flex justify-between items-center p-3.5 cursor-pointer font-bold text-xs uppercase text-slate-400 hover:text-white select-none transition-colors">
+              <summary className="flex justify-between items-center p-3.5 cursor-pointer font-bold text-xs uppercase text-slate-400 hover:text-on-surface select-none transition-colors">
                 <span className="flex items-center gap-2">
                   <Sparkles size={14} className="text-primary group-open:animate-spin" />
                   Refinar Metodologia de Critérios com IA (Opcional)
@@ -999,7 +1010,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
               </summary>
               <div className="p-4 border-t border-industrial-750 bg-industrial-900/10 space-y-4">
                 <div className="border-b border-industrial-700 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <span className="text-xs text-slate-300">Escolha a origem da metodologia de referência para o Gemini gerar critérios alinhados:</span>
+                  <span className="text-xs text-on-surface-variant">Escolha a origem da metodologia de referência para o Gemini gerar critérios alinhados:</span>
                   
                   {/* Botões de Seleção da Fonte (Abas Brutalistas) */}
                   <div className="flex bg-industrial-950 p-1 rounded-lg border border-industrial-700">
@@ -1033,11 +1044,11 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 bg-primary/20 rounded-lg flex items-center justify-center font-bold text-primary text-xs uppercase">PDF</div>
                             <div>
-                              <p className="text-sm font-medium text-white">{pdfFile.name}</p>
+                              <p className="text-sm font-medium text-on-surface">{pdfFile.name}</p>
                               <p className="text-xs text-slate-500 font-mono">{(pdfFile.size / 1024 / 1024).toFixed(2)} MB</p>
                             </div>
                           </div>
-                          <button onClick={() => setPdfFile(null)} className="text-xs text-red-400 hover:text-red-300 underline font-semibold">Excluir</button>
+                          <button onClick={() => setPdfFile(null)} className="text-xs text-primary hover:text-primary underline font-semibold">Excluir</button>
                         </div>
                       ) : (
                         <Dropzone 
@@ -1062,7 +1073,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                               <select
                                 value={selectedExistingPlanId}
                                 onChange={e => setSelectedExistingPlanId(e.target.value)}
-                                className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-white focus:border-primary outline-none"
+                                className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
                               >
                                 {existingPlans.map(p => (
                                   <option key={p.id} value={p.id}>
@@ -1073,7 +1084,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                             </div>
                             {/* Preview da metodologia selecionada */}
                             <div className="p-3 bg-industrial-950 border border-industrial-700/60 rounded-lg max-h-32 overflow-y-auto text-[11px] text-slate-400 font-mono custom-scrollbar">
-                              <p className="font-semibold text-slate-300 mb-1">Visualização do Contexto:</p>
+                              <p className="font-semibold text-on-surface-variant mb-1">Visualização do Contexto:</p>
                               <pre className="whitespace-pre-wrap">{existingPlans.find(p => p.id === selectedExistingPlanId)?.text || 'Nenhum contexto disponível.'}</pre>
                             </div>
                           </div>
@@ -1136,7 +1147,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                           <textarea
                             value={row.capability}
                             onChange={e => handleCellChange(rIdx, 'capability', e.target.value)}
-                            className="w-full bg-transparent text-white border-0 focus:ring-1 focus:ring-primary rounded p-1 outline-none resize-none"
+                            className="w-full bg-transparent text-on-surface border-0 focus:ring-1 focus:ring-primary rounded p-1 outline-none resize-none"
                             rows={2}
                           />
                         </td>
@@ -1145,7 +1156,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                           <textarea
                             value={row.criterion}
                             onChange={e => handleCellChange(rIdx, 'criterion', e.target.value)}
-                            className="w-full bg-transparent text-slate-300 border-0 focus:ring-1 focus:ring-primary rounded p-1 outline-none resize-none"
+                            className="w-full bg-transparent text-on-surface-variant border-0 focus:ring-1 focus:ring-primary rounded p-1 outline-none resize-none"
                             rows={3}
                           />
                         </td>
@@ -1155,7 +1166,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                             <select
                               value={row.studentEvaluations[s.id] || ''}
                               onChange={e => handleEvalChange(rIdx, s.id, e.target.value)}
-                              className="w-full bg-industrial-900 border border-industrial-700 text-white text-[11px] rounded p-1 outline-none focus:border-primary text-center"
+                              className="w-full bg-industrial-900 border border-industrial-700 text-on-surface text-[11px] rounded p-1 outline-none focus:border-primary text-center"
                             >
                               <option value="">A avaliar</option>
                               <option value="S">Satisfatório</option>
@@ -1176,7 +1187,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
           <div className="bg-industrial-900/50 p-6 rounded-xl border border-industrial-700 space-y-6">
             <div className="border-b border-industrial-700 pb-3 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
-                <h3 className="text-sm font-bold text-slate-300 uppercase tracking-widest flex items-center gap-2">
+                <h3 className="text-sm font-bold text-on-surface-variant uppercase tracking-widest flex items-center gap-2">
                   <Sparkles size={16} className="text-primary animate-pulse" />
                   6. Níveis de Desempenho (Rubrica Personalizável)
                 </h3>
@@ -1190,7 +1201,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   <select
                     value={selectedReusableRubricId}
                     onChange={e => handleApplyReusableRubric(e.target.value)}
-                    className="bg-transparent border-0 text-xs text-white outline-none cursor-pointer"
+                    className="bg-transparent border-0 text-xs text-on-surface outline-none cursor-pointer"
                   >
                     <option value="">-- Selecione para aplicar --</option>
                     {reusableRubrics.map(r => (
@@ -1211,7 +1222,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   type="text"
                   value={rubricName}
                   onChange={e => setRubricName(e.target.value)}
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-white focus:border-primary outline-none"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-on-surface focus:border-primary outline-none"
                   placeholder="Ex: Rubrica Usinagem SENAI"
                 />
               </div>
@@ -1221,7 +1232,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   type="text"
                   value={subjectName}
                   onChange={e => setSubjectName(e.target.value)}
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-white focus:border-primary outline-none"
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-on-surface focus:border-primary outline-none"
                   placeholder="Ex: Processos de Fabricação"
                 />
               </div>
@@ -1230,7 +1241,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   type="button"
                   onClick={handleSaveReusableRubric}
                   disabled={savingRubric || rubricLevels.length === 0}
-                  className="w-full py-2 bg-industrial-800 border border-industrial-700 hover:bg-industrial-700 text-xs font-bold text-slate-300 rounded-lg flex items-center justify-center gap-1.5 transition-all"
+                  className="w-full py-2 bg-industrial-800 border border-industrial-700 hover:bg-industrial-700 text-xs font-bold text-on-surface-variant rounded-lg flex items-center justify-center gap-1.5 transition-all"
                 >
                   {savingRubric ? <Loader2 className="animate-spin" size={12} /> : <Save size={12} />}
                   Salvar Rubrica na Biblioteca
@@ -1259,7 +1270,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                           type="number"
                           value={level.nivel}
                           onChange={e => handleLevelChange(lIdx, 'nivel', e.target.value)}
-                          className="w-12 bg-industrial-900 border border-industrial-700 rounded p-1 text-center text-white text-xs"
+                          className="w-12 bg-industrial-900 border border-industrial-700 rounded p-1 text-center text-on-surface text-xs"
                         />
                       </td>
                       {/* Critérios Atingidos */}
@@ -1268,7 +1279,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                           type="text"
                           value={level.description}
                           onChange={e => handleLevelChange(lIdx, 'description', e.target.value)}
-                          className="w-full bg-transparent text-slate-300 border-0 focus:ring-1 focus:ring-primary rounded p-1 outline-none text-xs"
+                          className="w-full bg-transparent text-on-surface-variant border-0 focus:ring-1 focus:ring-primary rounded p-1 outline-none text-xs"
                         />
                       </td>
                       {/* Classificação */}
@@ -1276,7 +1287,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                         <select
                           value={level.type}
                           onChange={e => handleLevelChange(lIdx, 'type', e.target.value)}
-                          className="w-full bg-industrial-900 border border-industrial-700 rounded p-1 text-white text-xs"
+                          className="w-full bg-industrial-900 border border-industrial-700 rounded p-1 text-on-surface text-xs"
                         >
                           <option value="Excelência">Excelência</option>
                           <option value="Destaque">Destaque</option>
@@ -1291,7 +1302,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                           type="number"
                           value={level.grade}
                           onChange={e => handleLevelChange(lIdx, 'grade', e.target.value)}
-                          className="w-16 bg-industrial-900 border border-industrial-700 rounded p-1 text-center text-white text-xs font-bold"
+                          className="w-16 bg-industrial-900 border border-industrial-700 rounded p-1 text-center text-on-surface text-xs font-bold"
                           min={0}
                           max={100}
                         />
@@ -1301,7 +1312,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                         <button
                           type="button"
                           onClick={() => handleRemoveLevel(lIdx)}
-                          className="text-red-500 hover:text-red-400 transition-colors p-1"
+                          className="text-red-500 hover:text-primary transition-colors p-1"
                           title="Excluir Nível"
                         >
                           <Trash2 size={14} />
@@ -1329,7 +1340,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
 
         {/* Footer actions */}
         <div className="p-6 border-t border-industrial-700 flex justify-end gap-3 bg-industrial-900/60 rounded-b-2xl">
-          <button onClick={onClose} className="px-5 py-2.5 bg-industrial-800 hover:bg-industrial-700 text-slate-300 rounded-xl font-medium text-sm transition-colors">
+          <button onClick={onClose} className="px-5 py-2.5 bg-industrial-800 hover:bg-industrial-700 text-on-surface-variant rounded-xl font-medium text-sm transition-colors">
             Cancelar
           </button>
           <button 

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { isAdmin, syncRolesToFirestore } from './config';
+import { isAdmin, syncRolesToFirestore, SUPER_ADMIN_EMAIL } from './config';
 import { getDoc, setDoc } from 'firebase/firestore';
 
 // Mock firebase functions
@@ -41,14 +41,24 @@ describe('Firebase Auth Admin Helpers', () => {
   });
 
   describe('isAdmin', () => {
-    it('returns true if the user role is admin', async () => {
+    it('returns true if the user role is admin and matches super admin email', async () => {
       vi.mocked(getDoc).mockResolvedValueOnce({
         exists: () => true,
-        data: () => ({ role: 'admin' }),
+        data: () => ({ role: 'admin', email: SUPER_ADMIN_EMAIL }),
       } as any);
 
       const result = await isAdmin('admin-uid');
       expect(result).toBe(true);
+    });
+
+    it('returns false if role is admin but email is not super admin', async () => {
+      vi.mocked(getDoc).mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ role: 'admin', email: 'docente@senai.br' }),
+      } as any);
+
+      const result = await isAdmin('fake-admin-uid');
+      expect(result).toBe(false);
     });
 
     it('returns false if the user role is not admin', async () => {

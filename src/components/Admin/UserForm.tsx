@@ -1,6 +1,7 @@
+import { AppIcon } from '../ui/AppIcon';
 import React, { useState } from 'react';
 import { createUser } from '../../services/roleService';
-import { showToast } from '../ui/Toast';
+import { showToast } from '../ui/toastBus';
 import { UserPlus } from 'lucide-react';
 
 export default function UserForm({ onSuccess }: { onSuccess: () => void }) {
@@ -32,9 +33,10 @@ export default function UserForm({ onSuccess }: { onSuccess: () => void }) {
       setCanEdit(false);
       showToast('Docente cadastrado e aprovado com sucesso (sem desconectar sua sessão Admin)!', 'success');
       onSuccess();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setError(err?.message || 'Falha ao criar usuário.');
+      const message = err instanceof Error ? err.message : 'Falha ao criar usuário.';
+      setError(message);
       showToast('Falha ao criar usuário.', 'error');
     } finally {
       setLoading(false);
@@ -56,7 +58,7 @@ export default function UserForm({ onSuccess }: { onSuccess: () => void }) {
           </h2>
         </div>
         <span className="px-2.5 py-1 rounded bg-surface-container-low text-on-surface-variant font-label-sm flex items-center gap-1 self-start sm:self-auto">
-          <span className="material-symbols-outlined text-[0.95rem] text-primary">verified_user</span>
+          <AppIcon name="verified_user" className="text-[0.95rem] text-primary" />
           Papel Fixo: Docente (Usuário)
         </span>
       </div>

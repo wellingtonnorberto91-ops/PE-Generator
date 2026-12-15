@@ -1,13 +1,17 @@
-import { useState, useEffect, useRef } from 'react';
-import { db } from '../../firebase/config';
-import { collection, addDoc, getDocs, query, orderBy, where, deleteDoc, doc, setDoc, getDoc } from 'firebase/firestore';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { db, isFirestoreReady, canUserViewPlan } from '../../firebase/config';
+import { collection, addDoc, orderBy, where, deleteDoc, doc, setDoc, getDoc } from 'firebase/firestore';
 import { Search, User, FileSignature, Save, Loader2, CheckCircle2, Circle, Mic, MicOff, Sparkles, Users, UserPlus, Trash2 } from 'lucide-react';
 import { extractDataFromFile, formatVoiceReport } from '../../features/ai-core/gemini';
 import { Dropzone } from '../ui/Dropzone';
+import { useAuthAccess } from '../../hooks/useAdmin';
+import { fetchScopedDocs, withOwnerMetadata } from '../../services/firestoreAccess';
 
 interface ClassPlan {
   id: string;
   name: string;
+  createdByUid?: string;
+  createdByEmail?: string;
   msep?: {
     capacidadesTecnicas?: string[];
     capacidadesSocioemocionais?: string[];
@@ -51,10 +55,41 @@ const DEFAULT_TECHNICAL = [
   "Aderência a Normas de Segurança (NRs)"
 ];
 
+interface SpeechRecognitionResultEvent {
+  resultIndex: number;
+  results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+}
+
+interface SpeechRecognitionInstance {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  start: () => void;
+  stop: () => void;
+  onresult: ((event: SpeechRecognitionResultEvent) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition || win.webkitSpeechRecognition || null;
+}
+
 export function StudentsAndDossier() {
+  const access = useAuthAccess();
   const [classes, setClasses] = useState<ClassPlan[]>([]);
   const [selectedClass, setSelectedClass] = useState<string>('');
-  const [currentClassData, setCurrentClassData] = useState<ClassPlan | null>(null);
+  const currentClassData = useMemo(
+    () => classes.find(c => c.id === selectedClass) || null,
+    [classes, selectedClass]
+  );
   
   const [students, setStudents] = useState<Student[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -78,21 +113,20 @@ export function StudentsAndDossier() {
 
   // Voz & Web Speech API States
   const [isRecording, setIsRecording] = useState(false);
-  const [isSpeechSupported, setIsSpeechSupported] = useState(false);
+  const [isSpeechSupported] = useState(() => Boolean(getSpeechRecognitionCtor()));
   const [formattingVoice, setFormattingVoice] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
 
   // Inicializar Web Speech API
   useEffect(() => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const SpeechRecognition = getSpeechRecognitionCtor();
     if (SpeechRecognition) {
-      setIsSpeechSupported(true);
       const rec = new SpeechRecognition();
       rec.continuous = true;
       rec.interimResults = true;
       rec.lang = 'pt-BR';
 
-      rec.onresult = (event: any) => {
+      rec.onresult = (event: SpeechRecognitionResultEvent) => {
         let finalTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; ++i) {
           if (event.results[i].isFinal) {
@@ -107,7 +141,7 @@ export function StudentsAndDossier() {
         }
       };
 
-      rec.onerror = (event: any) => {
+      rec.onerror = (event: { error: string }) => {
         console.error("Speech recognition error", event.error);
         setIsRecording(false);
       };
@@ -170,22 +204,26 @@ export function StudentsAndDossier() {
     }
   };
 
-  // Carrega as turmas cadastradas
+  // Carrega as turmas cadastradas (RBAC scoped)
   useEffect(() => {
+    if (access.loading) return;
+    let active = true;
     const fetchClasses = async () => {
       try {
-        const q = query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'));
-        const snap = await getDocs(q);
-        const data: ClassPlan[] = [];
-        snap.forEach(d => {
-          const item = d.data();
-          data.push({
-            id: d.id,
+        const docs = await fetchScopedDocs<Omit<ClassPlan, 'id'>>('teaching_plans', access, [
+          orderBy('startDate', 'desc'),
+        ]);
+        if (!active) return;
+        const data: ClassPlan[] = docs
+          .map(item => ({
+            id: item.id,
             name: item.name,
+            createdByUid: item.createdByUid,
+            createdByEmail: item.createdByEmail,
             msep: item.msep,
-            modules: item.modules
-          });
-        });
+            modules: item.modules,
+          }))
+          .filter(c => canUserViewPlan(c, access));
         setClasses(data);
         if (data.length > 0) {
           setSelectedClass(data[0].id);
@@ -195,43 +233,41 @@ export function StudentsAndDossier() {
       }
     };
     fetchClasses();
-  }, []);
+    return () => { active = false; };
+  }, [access]);
 
   // Monitora a turma ativa selecionada
   useEffect(() => {
-    if (!selectedClass) {
-      setCurrentClassData(null);
-      return;
-    }
-    const cls = classes.find(c => c.id === selectedClass);
-    setCurrentClassData(cls || null);
-    
+    if (!selectedClass) return;
+    let active = true;
     const fetchStudents = async () => {
       setLoadingList(true);
       setSelectedStudent(null);
       try {
-        const q = query(collection(db, 'students'), where('classId', '==', selectedClass));
-        const snap = await getDocs(q);
-        const data: Student[] = [];
-        snap.forEach(d => data.push({ id: d.id, ...d.data() } as Student));
+        const data = await fetchScopedDocs<Omit<Student, 'id'>>('students', access, [
+          where('classId', '==', selectedClass),
+        ]);
+        if (!active) return;
         data.sort((a, b) => a.name.localeCompare(b.name));
         setStudents(data);
       } catch (error) {
         console.error("Erro ao carregar alunos", error);
       } finally {
-        setLoadingList(false);
+        if (active) setLoadingList(false);
       }
     };
-    fetchStudents();
-  }, [selectedClass, classes]);
+    void fetchStudents();
+    return () => { active = false; };
+  }, [selectedClass, access]);
 
   // Carrega ou inicializa o dossiê do aluno selecionado
   useEffect(() => {
-    if (!selectedStudent) return;
+    if (!selectedStudent || !isFirestoreReady() || !db) return;
+    const firestore = db;
     const loadDossier = async () => {
       setLoadingDossier(true);
       try {
-        const docRef = doc(db, 'dossiers', selectedStudent.id!);
+        const docRef = doc(firestore, 'dossiers', selectedStudent.id!);
         const snap = await getDoc(docRef);
         
         if (snap.exists()) {
@@ -304,20 +340,23 @@ export function StudentsAndDossier() {
       if (data && data.students && Array.isArray(data.students)) {
         const extractedStudents = data.students.filter((s) => s.name && s.ra);
         
+        if (!isFirestoreReady() || !db) {
+          alert('Modo local sem Firebase configurado.');
+          return;
+        }
         let added = 0;
         for (const stu of extractedStudents) {
           if (!students.some(existing => existing.ra === stu.ra)) {
-            const newStudent = { name: stu.name, ra: stu.ra, classId: selectedClass };
+            const newStudent = withOwnerMetadata({ name: stu.name, ra: stu.ra, classId: selectedClass }, access);
             await addDoc(collection(db, 'students'), newStudent);
             added++;
           }
         }
         
-        // Recarregar alunos
-        const q = query(collection(db, 'students'), where('classId', '==', selectedClass));
-        const snap = await getDocs(q);
-        const newData: Student[] = [];
-        snap.forEach(d => newData.push({ id: d.id, ...d.data() } as Student));
+        // Recarregar alunos (RBAC scoped)
+        const newData = await fetchScopedDocs<Omit<Student, 'id'>>('students', access, [
+          where('classId', '==', selectedClass),
+        ]);
         newData.sort((a, b) => a.name.localeCompare(b.name));
         setStudents(newData);
         
@@ -345,11 +384,18 @@ export function StudentsAndDossier() {
     }
 
     try {
-      const newStudent = {
-        name: newStudentName.trim(),
-        ra: newStudentRa.trim(),
-        classId: selectedClass
-      };
+      if (!isFirestoreReady() || !db) {
+        alert('Modo local sem Firebase configurado.');
+        return;
+      }
+      const newStudent = withOwnerMetadata(
+        {
+          name: newStudentName.trim(),
+          ra: newStudentRa.trim(),
+          classId: selectedClass,
+        },
+        access
+      );
       
       const docRef = await addDoc(collection(db, 'students'), newStudent);
       const studentWithId = { id: docRef.id, ...newStudent };
@@ -369,6 +415,7 @@ export function StudentsAndDossier() {
     e.stopPropagation(); // Impede de selecionar o aluno ao deletar
     if (!confirm('Deseja realmente remover este aluno da turma?')) return;
     try {
+      if (!isFirestoreReady() || !db) return;
       await deleteDoc(doc(db, 'students', id));
       setStudents(prev => prev.filter(s => s.id !== id));
       if (selectedStudent?.id === id) {
@@ -381,11 +428,11 @@ export function StudentsAndDossier() {
   };
 
   const handleSaveDossier = async () => {
-    if (!selectedStudent) return;
+    if (!selectedStudent || !isFirestoreReady() || !db) return;
     setSaving(true);
     try {
       const docRef = doc(db, 'dossiers', selectedStudent.id!);
-      await setDoc(docRef, dossier);
+      await setDoc(docRef, withOwnerMetadata({ ...dossier, classId: selectedClass }, access));
       alert('Dossiê salvo com sucesso!');
     } catch (e) {
       alert('Erro ao salvar dossiê.');
@@ -423,7 +470,7 @@ export function StudentsAndDossier() {
           <select 
             value={selectedClass} 
             onChange={e => setSelectedClass(e.target.value)}
-            className="w-full md:w-3/4 bg-industrial-900 border border-industrial-700 rounded-lg p-2.5 text-white focus:border-primary outline-none text-sm transition-all"
+            className="w-full md:w-3/4 bg-industrial-900 border border-industrial-700 rounded-lg p-2.5 text-on-surface focus:border-primary outline-none text-sm transition-all"
           >
             <option value="" disabled>Selecione uma turma...</option>
             {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -432,7 +479,7 @@ export function StudentsAndDossier() {
         <div className="flex gap-2 self-end md:self-auto">
           <button
             onClick={() => setShowManualAdd(!showManualAdd)}
-            className="px-4 py-2 bg-industrial-900 hover:bg-industrial-750 text-slate-300 hover:text-white border border-industrial-700 hover:border-industrial-600 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
+            className="px-4 py-2 bg-industrial-900 hover:bg-industrial-750 text-on-surface-variant hover:text-on-surface border border-industrial-700 hover:border-industrial-600 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
           >
             <UserPlus size={14} className="text-primary" />
             {showManualAdd ? "Fechar Formulário" : "Novo Aluno Manual"}
@@ -451,7 +498,7 @@ export function StudentsAndDossier() {
               placeholder="Ex: Wellington Norberto" 
               value={newStudentName}
               onChange={e => setNewStudentName(e.target.value)}
-              className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-sm text-white focus:border-primary outline-none"
+              className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-sm text-on-surface focus:border-primary outline-none"
             />
           </div>
           <div>
@@ -462,7 +509,7 @@ export function StudentsAndDossier() {
               placeholder="Ex: 92837482" 
               value={newStudentRa}
               onChange={e => setNewStudentRa(e.target.value)}
-              className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-sm text-white focus:border-primary outline-none"
+              className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-sm text-on-surface focus:border-primary outline-none"
             />
           </div>
           <button 
@@ -483,7 +530,7 @@ export function StudentsAndDossier() {
             {/* Lista de Alunos */}
             <div className="bg-industrial-800 border border-industrial-700 rounded-xl flex flex-col h-[400px] overflow-hidden">
               <div className="p-4 border-b border-industrial-700 bg-industrial-850">
-                <h3 className="text-white font-medium text-sm flex items-center justify-between">
+                <h3 className="text-on-surface font-medium text-sm flex items-center justify-between">
                   <span>Alunos Matriculados</span>
                   <span className="text-xs bg-industrial-900 border border-industrial-750 px-2 py-0.5 rounded-full font-mono font-bold text-slate-400">
                     {students.length}
@@ -498,7 +545,7 @@ export function StudentsAndDossier() {
                     placeholder="Filtrar por nome ou RA..." 
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    className="w-full bg-industrial-900 border border-industrial-700 rounded-lg pl-9 pr-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-primary"
+                    className="w-full bg-industrial-900 border border-industrial-700 rounded-lg pl-9 pr-3 py-1.5 text-xs text-on-surface placeholder-slate-500 outline-none focus:border-primary"
                   />
                 </div>
               </div>
@@ -517,8 +564,8 @@ export function StudentsAndDossier() {
                       onClick={() => setSelectedStudent(student)}
                       className={`w-full text-left px-3 py-2.5 rounded-lg flex items-center justify-between group transition-colors border ${
                         selectedStudent?.id === student.id 
-                          ? 'bg-primary/20 border-primary/30 text-white shadow-sm' 
-                          : 'bg-transparent text-slate-300 hover:bg-industrial-700/50 border-transparent'
+                          ? 'bg-primary/20 border-primary/30 text-on-surface shadow-sm' 
+                          : 'bg-transparent text-on-surface-variant hover:bg-industrial-700/50 border-transparent'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -560,7 +607,7 @@ export function StudentsAndDossier() {
               {importing ? (
                 <div className="h-44 border-2 border-dashed border-primary/50 bg-primary/5 rounded-xl flex flex-col items-center justify-center text-center p-4">
                   <Loader2 className="w-8 h-8 text-primary animate-spin mb-3" />
-                  <p className="text-xs text-slate-300 font-semibold">Processando alunos...</p>
+                  <p className="text-xs text-on-surface-variant font-semibold">Processando alunos...</p>
                 </div>
               ) : (
                 <Dropzone 
@@ -583,11 +630,11 @@ export function StudentsAndDossier() {
                 {/* Header Dossiê */}
                 <div className="p-4 border-b border-industrial-700 bg-industrial-850 flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-industrial-700 border border-primary flex items-center justify-center text-sm font-bold text-white shadow-inner">
+                    <div className="w-10 h-10 rounded-full bg-industrial-700 border border-primary flex items-center justify-center text-sm font-bold text-on-surface shadow-inner">
                       {selectedStudent.name.charAt(0).toUpperCase()}
                     </div>
                     <div>
-                      <h3 className="text-sm font-semibold text-white leading-snug">{selectedStudent.name}</h3>
+                      <h3 className="text-sm font-semibold text-on-surface leading-snug">{selectedStudent.name}</h3>
                       <p className="text-[10px] text-slate-500 font-mono mt-0.5">RA: {selectedStudent.ra}</p>
                     </div>
                   </div>
@@ -625,7 +672,7 @@ export function StudentsAndDossier() {
                                 onClick={() => toggleTechnical(idx)}
                                 className={`flex items-start gap-2.5 p-2 rounded border cursor-pointer transition-colors ${
                                   comp.achieved 
-                                    ? 'bg-primary/10 border-primary/20 text-white font-medium' 
+                                    ? 'bg-primary/10 border-primary/20 text-on-surface font-medium' 
                                     : 'bg-industrial-800 border-industrial-750 text-slate-400 hover:border-industrial-700'
                                 }`}
                               >
@@ -653,7 +700,7 @@ export function StudentsAndDossier() {
                                 onClick={() => toggleSocio(idx)}
                                 className={`flex items-start gap-2.5 p-2 rounded border cursor-pointer transition-colors ${
                                   comp.achieved 
-                                    ? 'bg-accent/10 border-accent/20 text-white font-medium' 
+                                    ? 'bg-accent/10 border-accent/20 text-on-surface font-medium' 
                                     : 'bg-industrial-800 border-industrial-750 text-slate-400 hover:border-industrial-700'
                                 }`}
                               >
@@ -683,13 +730,13 @@ export function StudentsAndDossier() {
                               onClick={handleToggleRecording}
                               className={`px-3 py-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer border ${
                                 isRecording 
-                                  ? 'bg-red-500/10 border-red-500/30 text-red-400 animate-pulse'
-                                  : 'bg-industrial-800 border-industrial-750 hover:border-industrial-700 text-slate-300'
+                                  ? 'bg-red-500/10 border-red-500/30 text-primary animate-pulse'
+                                  : 'bg-industrial-800 border-industrial-750 hover:border-industrial-700 text-on-surface-variant'
                               }`}
                             >
                               {isRecording ? (
                                 <>
-                                  <MicOff size={11} className="text-red-400" />
+                                  <MicOff size={11} className="text-primary" />
                                   Gravando...
                                 </>
                               ) : (
@@ -717,7 +764,7 @@ export function StudentsAndDossier() {
                         </div>
 
                         {isRecording && (
-                          <div className="p-2 bg-red-500/5 border border-red-500/10 rounded-lg text-[9px] text-red-400 font-mono animate-pulse">
+                          <div className="p-2 bg-red-500/5 border border-red-500/10 rounded-lg text-[9px] text-primary font-mono animate-pulse">
                             Fale pausadamente no microfone... Capturando ditado em português.
                           </div>
                         )}
@@ -726,7 +773,7 @@ export function StudentsAndDossier() {
                           value={dossier.report}
                           onChange={e => setDossier({ ...dossier, report: e.target.value })}
                           placeholder="Ficha ou parecer individual do aluno..."
-                          className="w-full h-32 bg-industrial-800 border border-industrial-750 rounded-lg p-3 text-xs text-white placeholder-slate-500 outline-none focus:border-primary resize-none transition-colors"
+                          className="w-full h-32 bg-industrial-800 border border-industrial-750 rounded-lg p-3 text-xs text-on-surface placeholder-slate-500 outline-none focus:border-primary resize-none transition-colors"
                         />
                       </div>
                     </>

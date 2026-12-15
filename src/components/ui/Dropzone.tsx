@@ -53,10 +53,10 @@ export function Dropzone({ onDrop, accept, maxFiles = 1, label = 'Arraste um doc
           </div>
         )}
         
-        <p className="mb-2 text-sm text-slate-300 font-medium">
+        <p className="mb-2 text-sm text-on-surface font-medium">
           {isDragActive ? "Solte o arquivo aqui..." : label}
         </p>
-        <p className="text-xs text-slate-500 max-w-xs">
+        <p className="text-xs text-secondary max-w-xs">
           O Sentry AI extrairá os dados automaticamente.
           <br/>
           Suporta PDF, Excel e Word.

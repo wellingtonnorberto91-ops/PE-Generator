@@ -1,8 +1,10 @@
+import { AppIcon } from '../components/ui/AppIcon';
 import { useState, useEffect } from 'react';
-import { db, canUserViewPlan } from '../firebase/config';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { canUserViewPlan } from '../firebase/config';
+import { orderBy } from 'firebase/firestore';
 import { TeachingPlanCreator } from '../components/Admin/TeachingPlanCreator';
 import { useAuthAccess } from '../hooks/useAdmin';
+import { fetchScopedDocs } from '../services/firestoreAccess';
 
 interface Module {
   name: string;
@@ -49,14 +51,14 @@ export function CurricularUnits() {
   const [activeModuleForCreator, setActiveModuleForCreator] = useState<Module | null>(null);
 
   useEffect(() => {
+    if (access.loading) return;
+    let active = true;
     const fetchPlans = async () => {
       try {
-        const q = query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'));
-        const querySnapshot = await getDocs(q);
-        const data: TeachingPlan[] = [];
-        querySnapshot.forEach((doc) => {
-          data.push({ id: doc.id, ...doc.data() } as TeachingPlan);
-        });
+        const data = await fetchScopedDocs<Omit<TeachingPlan, 'id'>>('teaching_plans', access, [
+          orderBy('startDate', 'desc'),
+        ]);
+        if (!active) return;
         setPlans(data);
         if (data.length > 0) {
           setSelectedPlanId(data[0].id);
@@ -64,12 +66,13 @@ export function CurricularUnits() {
       } catch (error) {
         console.error('Erro ao buscar planos', error);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     fetchPlans();
-  }, []);
+    return () => { active = false; };
+  }, [access]);
 
   const visiblePlans = plans.filter(p => canUserViewPlan(p, access));
   const selectedPlan = visiblePlans.find(p => p.id === selectedPlanId) || visiblePlans[0];
@@ -85,7 +88,7 @@ export function CurricularUnits() {
         <div className="flex flex-col gap-1 min-w-0">
           <div className="flex items-center gap-space-xs flex-wrap">
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed text-primary font-label-sm font-bold uppercase tracking-wider">
-              <span className="material-symbols-outlined text-[14px]">verified</span>
+              <AppIcon name="verified" className="text-[14px]" />
               Matriz Curricular
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
@@ -106,20 +109,26 @@ export function CurricularUnits() {
           <select
             value={selectedPlan?.id || ''}
             onChange={(e) => setSelectedPlanId(e.target.value)}
-            className="h-10 bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg px-3.5 outline-none cursor-pointer"
+            className="h-10 min-w-[220px] bg-surface-container-low border border-outline-variant/40 text-on-surface font-label-md rounded-lg px-3.5 outline-none cursor-pointer"
           >
-            {visiblePlans.map(plan => (
-              <option key={plan.id} value={plan.id}>
-                {plan.name}
+            {visiblePlans.length === 0 ? (
+              <option value="" disabled>
+                Nenhuma turma cadastrada
               </option>
-            ))}
+            ) : (
+              visiblePlans.map(plan => (
+                <option key={plan.id} value={plan.id}>
+                  {plan.name}
+                </option>
+              ))
+            )}
           </select>
         </div>
       </section>
 
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 gap-3">
-          <span className="material-symbols-outlined animate-spin text-primary text-[2rem]">progress_activity</span>
+          <AppIcon name="progress_activity" className="animate-spin text-primary text-[2rem]" />
           <p className="font-body-sm text-secondary">Carregando unidades curriculares...</p>
         </div>
       ) : selectedPlan ? (
@@ -164,9 +173,7 @@ export function CurricularUnits() {
                         </span>
                       </div>
                     </div>
-                    <span className="material-symbols-outlined text-secondary">
-                      {isOpen ? 'expand_less' : 'expand_more'}
-                    </span>
+                    <AppIcon name={isOpen ? 'expand_less' : 'expand_more'} className="text-secondary" />
                   </button>
 
                   {isOpen && (
@@ -175,7 +182,7 @@ export function CurricularUnits() {
                       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-space-md bg-surface-container-lowest rounded-xl border border-outline-variant/30 shadow-xs">
                         <div className="flex items-center gap-3">
                           <div className="w-10 h-10 rounded-lg bg-primary-fixed text-primary flex items-center justify-center shrink-0">
-                            <span className="material-symbols-outlined text-[1.25rem]">auto_awesome</span>
+                            <AppIcon name="auto_awesome" className="text-[1.25rem]" />
                           </div>
                           <div>
                             <h4 className="font-title-md text-on-surface">
@@ -195,7 +202,7 @@ export function CurricularUnits() {
                           }}
                           className="px-4 py-2.5 bg-primary-container hover:bg-primary text-on-primary-container rounded-lg font-label-md font-bold transition-all shadow-sm cursor-pointer shrink-0 flex items-center gap-1.5"
                         >
-                          <span className="material-symbols-outlined text-[1.1rem]">edit_document</span>
+                          <AppIcon name="edit_document" className="text-[1.1rem]" />
                           Criar / Editar Matriz Formativa
                         </button>
                       </div>
@@ -203,7 +210,7 @@ export function CurricularUnits() {
                       {/* Objetivos */}
                       <div className="space-y-2">
                         <h4 className="font-label-sm text-primary uppercase tracking-wider flex items-center gap-1.5">
-                          <span className="material-symbols-outlined text-[16px]">flag</span>
+                          <AppIcon name="flag" className="text-[16px]" />
                           Objetivo Geral da Unidade
                         </h4>
                         <p className="font-body-md text-on-surface bg-surface-container-lowest p-4 rounded-lg border border-outline-variant/25">
@@ -215,7 +222,7 @@ export function CurricularUnits() {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-space-md">
                         <div className="space-y-2.5">
                           <h4 className="font-label-sm text-tertiary uppercase tracking-wider flex items-center gap-1.5">
-                            <span className="material-symbols-outlined text-[16px]">precision_manufacturing</span>
+                            <AppIcon name="precision_manufacturing" className="text-[16px]" />
                             Capacidades Técnicas
                           </h4>
                           <ul className="space-y-2">
@@ -239,7 +246,7 @@ export function CurricularUnits() {
 
                         <div className="space-y-2.5">
                           <h4 className="font-label-sm text-primary uppercase tracking-wider flex items-center gap-1.5">
-                            <span className="material-symbols-outlined text-[16px]">groups</span>
+                            <AppIcon name="groups" className="text-[16px]" />
                             Capacidades Socioemocionais
                           </h4>
                           <ul className="space-y-2">
@@ -265,7 +272,7 @@ export function CurricularUnits() {
                       {/* Conhecimentos */}
                       <div className="space-y-2.5">
                         <h4 className="font-label-sm text-on-surface uppercase tracking-wider flex items-center gap-1.5">
-                          <span className="material-symbols-outlined text-[16px]">menu_book</span>
+                          <AppIcon name="menu_book" className="text-[16px]" />
                           Objetos de Conhecimento
                         </h4>
                         <div className="flex flex-wrap gap-2">
@@ -296,7 +303,7 @@ export function CurricularUnits() {
         </div>
       ) : (
         <div className="bg-surface-container-lowest p-16 rounded-xl text-center shadow-sm">
-          <span className="material-symbols-outlined text-[3rem] text-secondary mb-2">menu_book</span>
+          <AppIcon name="menu_book" className="text-[3rem] text-secondary mb-2" />
           <h2 className="font-headline-sm text-on-surface mb-1">Nenhum Plano Encontrado</h2>
           <p className="font-body-sm text-secondary">Importe uma matriz na aba "Turmas &amp; Matrículas" para visualizar suas unidades curriculares.</p>
         </div>

@@ -1,8 +1,10 @@
+import { AppIcon } from '../components/ui/AppIcon';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { db, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
-import { doc, getDoc, updateDoc, collection, query, where, getDocs, addDoc } from 'firebase/firestore';
+import { db, isFirestoreReady, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { doc, getDoc, updateDoc, collection, where, addDoc } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
+import { fetchScopedDocs, withOwnerMetadata } from '../services/firestoreAccess';
 import {
   generateTeachingPlanAI,
   type ModuleTeachingPlan,
@@ -10,8 +12,7 @@ import {
   type AvaliacaoCriterio,
   type DidacticStrategy,
 } from '../features/ai-core/gemini';
-import { exportTeachingPlanToExcel } from '../features/export/excelExport';
-import { showToast } from '../components/ui/Toast';
+import { showToast } from '../components/ui/toastBus';
 import {
   ArrowLeft, Sparkles, Save, Printer, AlertTriangle,
   BookOpen, FlaskConical, ClipboardList, BarChart3, ChevronDown, ChevronUp, CheckCircle2,
@@ -57,7 +58,7 @@ function SectionHeader({ icon, title, sub }: { icon: React.ReactNode; title: str
     <div className="flex items-center gap-3 mb-4 pb-3 border-b border-industrial-700">
       <div className="p-2 bg-primary/10 border border-primary/20 rounded-xl text-primary">{icon}</div>
       <div>
-        <h3 className="font-bold text-white text-sm">{title}</h3>
+        <h3 className="font-bold text-on-surface text-sm">{title}</h3>
         {sub && <p className="text-slate-500 text-xs">{sub}</p>}
       </div>
     </div>
@@ -68,7 +69,7 @@ function TagList({ items }: { items: string[] }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {items.map((item, i) => (
-        <span key={i} className="text-[11px] px-2.5 py-1 bg-industrial-900 border border-industrial-700 text-slate-300 rounded-lg">
+        <span key={i} className="text-[11px] px-2.5 py-1 bg-industrial-900 border border-industrial-700 text-on-surface-variant rounded-lg">
           {item}
         </span>
       ))}
@@ -92,7 +93,7 @@ function CriterioRow({
   if (isEditing && onChange) {
     return (
       <div className="flex flex-col sm:flex-row gap-3 p-3 bg-industrial-900 rounded-xl border border-primary/40">
-        <span className="mt-1 flex-shrink-0 w-6 h-6 rounded-full text-[10px] font-bold flex items-center justify-center border bg-industrial-800 border-industrial-700 text-white">
+        <span className="mt-1 flex-shrink-0 w-6 h-6 rounded-full text-[10px] font-bold flex items-center justify-center border bg-industrial-800 border-industrial-700 text-on-surface">
           {index + 1}
         </span>
         <div className="flex-1 space-y-2">
@@ -101,21 +102,21 @@ function CriterioRow({
             value={c.criterio}
             onChange={e => onChange({ ...c, criterio: e.target.value })}
             placeholder="Descrição do critério..."
-            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary rounded-lg px-2.5 py-1.5 text-xs text-on-surface outline-none"
           />
           <input
             type="text"
             value={c.evidencia}
             onChange={e => onChange({ ...c, evidencia: e.target.value })}
             placeholder="Evidência esperada..."
-            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary rounded-lg px-2.5 py-1 text-[11px] text-slate-300 outline-none"
+            className="w-full bg-industrial-800 border border-industrial-700 focus:border-primary rounded-lg px-2.5 py-1 text-[11px] text-on-surface-variant outline-none"
           />
         </div>
         <div className="flex items-start gap-2">
           <select
             value={c.tipo}
             onChange={e => onChange({ ...c, tipo: e.target.value as 'critico' | 'desejavel' })}
-            className="bg-industrial-800 border border-industrial-700 text-xs text-white rounded-lg px-2 py-1.5 outline-none cursor-pointer"
+            className="bg-industrial-800 border border-industrial-700 text-xs text-on-surface rounded-lg px-2 py-1.5 outline-none cursor-pointer"
           >
             <option value="critico">Crítico</option>
             <option value="desejavel">Desejável</option>
@@ -124,7 +125,7 @@ function CriterioRow({
             <button
               type="button"
               onClick={onDelete}
-              className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-lg cursor-pointer"
+              className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-primary border border-red-500/20 rounded-lg cursor-pointer"
               title="Remover critério"
             >
               <Trash2 size={14} />
@@ -137,14 +138,14 @@ function CriterioRow({
 
   return (
     <div className="flex gap-3 p-3 bg-industrial-900 rounded-xl border border-industrial-700/60">
-      <span className={`mt-0.5 flex-shrink-0 w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center border ${c.tipo === 'critico' ? 'bg-red-500/15 border-red-500/40 text-red-400' : 'bg-amber-500/15 border-amber-500/40 text-amber-400'}`}>
+      <span className={`mt-0.5 flex-shrink-0 w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center border ${c.tipo === 'critico' ? 'bg-red-500/15 border-red-500/40 text-primary' : 'bg-amber-500/15 border-amber-500/40 text-tertiary'}`}>
         {index + 1}
       </span>
       <div className="flex-1 min-w-0">
-        <p className="text-xs text-white font-medium leading-relaxed">{c.criterio}</p>
+        <p className="text-xs text-on-surface font-medium leading-relaxed">{c.criterio}</p>
         <p className="text-[10px] text-slate-500 mt-1 italic">{c.evidencia}</p>
       </div>
-      <span className={`flex-shrink-0 text-[9px] font-bold px-2 py-0.5 rounded-full border self-start mt-0.5 ${c.tipo === 'critico' ? 'text-red-400 border-red-500/30 bg-red-500/10' : 'text-amber-400 border-amber-500/30 bg-amber-500/10'}`}>
+      <span className={`flex-shrink-0 text-[9px] font-bold px-2 py-0.5 rounded-full border self-start mt-0.5 ${c.tipo === 'critico' ? 'text-primary border-red-500/30 bg-red-500/10' : 'text-tertiary border-amber-500/30 bg-amber-500/10'}`}>
         {c.tipo === 'critico' ? 'Crítico' : 'Desejável'}
       </span>
     </div>
@@ -179,9 +180,11 @@ export function TeachingPlanEditor() {
   const modIdx = Number(moduleIndex ?? 0);
 
   useEffect(() => {
-    if (!classId) return;
+    if (!classId || access.loading) return;
+    let active = true;
     const load = async () => {
       try {
+        if (!isFirestoreReady() || !db) return;
         const snap = await getDoc(doc(db, 'teaching_plans', classId));
         if (!snap.exists()) { setError('Turma não encontrada.'); return; }
         const data = { id: snap.id, ...snap.data() } as TeachingPlan;
@@ -204,14 +207,20 @@ export function TeachingPlanEditor() {
             }
           } else {
             // Fallback: verificar se já existe em assessments_formativa (criado via Unidades Curriculares)
-            const fQuery = query(
-              collection(db, 'assessments_formativa'),
+            const fDocs = await fetchScopedDocs<{
+              capabilities?: string[];
+              knowledgeList?: string[];
+              tableRows?: Array<{ capability: string; criterion: string }>;
+              semester?: string;
+              learningContext?: string;
+              planejamentoDidatico?: DidacticStrategy[];
+              rubricLevels?: Array<{ nivel: number; description: string; type: string; grade: number }>;
+            }>('assessments_formativa', access, [
               where('planId', '==', classId),
-              where('unitName', '==', m.name)
-            );
-            const fSnap = await getDocs(fQuery);
-            if (!fSnap.empty) {
-              const fData = fSnap.docs[0].data();
+              where('unitName', '==', m.name),
+            ]);
+            if (fDocs.length > 0) {
+              const fData = fDocs[0];
               const caps: string[] = fData.capabilities || m.technicalCapabilities || m.capacidadesTecnicas || data.msep?.capacidadesTecnicas || [];
               const knows: string[] = fData.knowledgeList || m.knowledge || m.conhecimentos || data.msep?.conhecimentos || [];
               const rows: Array<{ capability: string; criterion: string }> = fData.tableRows || [];
@@ -289,11 +298,12 @@ export function TeachingPlanEditor() {
         setError('Erro ao carregar dados da turma.');
         console.error(e);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
-    load();
-  }, [classId, modIdx]);
+    void load();
+    return () => { active = false; };
+  }, [classId, modIdx, access]);
 
   const toggleSection = (key: string) =>
     setExpandedSections(prev => ({ ...prev, [key]: !prev[key] }));
@@ -345,18 +355,22 @@ export function TeachingPlanEditor() {
     }
     setSaving(true);
     try {
+      if (!isFirestoreReady() || !db) {
+        showToast('Modo local sem Firebase configurado.', 'info');
+        return;
+      }
       // 1. Atualizar teaching_plans.modules[modIdx].teachingPlan
       const updatedModules = [...classPlan.modules];
       updatedModules[modIdx] = { ...updatedModules[modIdx], teachingPlan: plan };
       await updateDoc(doc(db, 'teaching_plans', classId), { modules: updatedModules });
 
       // 2. Sincronizar com assessments_formativa (preservando studentEvaluations existentes!)
-      const fQuery = query(
-        collection(db, 'assessments_formativa'),
+      const fDocs = await fetchScopedDocs<{
+        tableRows?: Array<{ capability: string; criterion: string; studentEvaluations?: Record<string, string> }>;
+      }>('assessments_formativa', access, [
         where('planId', '==', classId),
-        where('unitName', '==', mod.name)
-      );
-      const fSnap = await getDocs(fQuery);
+        where('unitName', '==', mod.name),
+      ]);
 
       const caps = plan.competencias.capacidadesTecnicas.length > 0
         ? plan.competencias.capacidadesTecnicas
@@ -364,11 +378,10 @@ export function TeachingPlanEditor() {
 
       const criteriaList = plan.avaliacaoFormativa.criterios;
 
-      if (!fSnap.empty) {
-        const existingDoc = fSnap.docs[0];
-        const existingData = existingDoc.data();
+      if (fDocs.length > 0) {
+        const existingDoc = fDocs[0];
         const existingRows: Array<{ capability: string; criterion: string; studentEvaluations?: Record<string, string> }> =
-          existingData.tableRows || [];
+          existingDoc.tableRows || [];
 
         const evalMapByCap: Record<string, Record<string, string>> = {};
         existingRows.forEach((r, idx) => {
@@ -396,10 +409,12 @@ export function TeachingPlanEditor() {
           updatedAt: new Date(),
         });
       } else {
-        // Buscar alunos da turma para inicializar o mapa de avaliações vazio
-        const stSnap = await getDocs(query(collection(db, 'students'), where('classId', '==', classId)));
+        // Buscar alunos da turma para inicializar o mapa de avaliações vazio (RBAC scoped)
+        const stDocs = await fetchScopedDocs<{ id: string }>('students', access, [
+          where('classId', '==', classId),
+        ]);
         const emptyEvals: Record<string, string> = {};
-        stSnap.forEach(s => {
+        stDocs.forEach(s => {
           emptyEvals[s.id] = '';
         });
 
@@ -409,26 +424,32 @@ export function TeachingPlanEditor() {
           studentEvaluations: { ...emptyEvals },
         }));
 
-        await addDoc(collection(db, 'assessments_formativa'), {
-          planId: classId,
-          schoolName: 'SENAI - Unidade de Educação Profissional',
-          courseName: classPlan.name,
-          unitName: mod.name,
-          semester: plan.identificacao.semestre,
-          learningContext: `${plan.situacaoAprendizagem.contexto}\nDesafio: ${plan.situacaoAprendizagem.desafio}`,
-          capabilities: caps,
-          knowledgeList: plan.competencias.conhecimentos,
-          tableRows: syncedRows,
-          planejamentoDidatico: plan.planejamentoDidatico,
-          rubricLevels: plan.niveisDesempenho.map(n => ({
-            nivel: n.nivel,
-            description: n.criteriosAtingidos,
-            type: n.tipo,
-            grade: Math.round(n.notaFinal * 10),
-          })),
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
+        await addDoc(
+          collection(db, 'assessments_formativa'),
+          withOwnerMetadata(
+            {
+              planId: classId,
+              schoolName: 'SENAI - Unidade de Educação Profissional',
+              courseName: classPlan.name,
+              unitName: mod.name,
+              semester: plan.identificacao.semestre,
+              learningContext: `${plan.situacaoAprendizagem.contexto}\nDesafio: ${plan.situacaoAprendizagem.desafio}`,
+              capabilities: caps,
+              knowledgeList: plan.competencias.conhecimentos,
+              tableRows: syncedRows,
+              planejamentoDidatico: plan.planejamentoDidatico,
+              rubricLevels: plan.niveisDesempenho.map(n => ({
+                nivel: n.nivel,
+                description: n.criteriosAtingidos,
+                type: n.tipo,
+                grade: Math.round(n.notaFinal * 10),
+              })),
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            },
+            access
+          )
+        );
       }
 
       setIsEditing(false);
@@ -444,6 +465,7 @@ export function TeachingPlanEditor() {
   const handleExportExcel = async () => {
     if (!plan) return;
     try {
+      const { exportTeachingPlanToExcel } = await import('../features/export/excelExport');
       await exportTeachingPlanToExcel(plan);
       showToast('Arquivo Excel (.xlsx) exportado com sucesso!', 'success');
     } catch (e) {
@@ -466,9 +488,9 @@ export function TeachingPlanEditor() {
   if (error && !plan) {
     return (
       <div className="flex flex-col items-center justify-center h-96 gap-4 text-center">
-        <AlertTriangle size={40} className="text-red-400" />
-        <p className="text-red-400 font-semibold">{error}</p>
-        <button onClick={() => navigate(-1)} className="text-sm text-slate-400 hover:text-white underline">Voltar</button>
+        <AlertTriangle size={40} className="text-primary" />
+        <p className="text-primary font-semibold">{error}</p>
+        <button onClick={() => navigate(-1)} className="text-sm text-slate-400 hover:text-on-surface underline">Voltar</button>
       </div>
     );
   }
@@ -495,7 +517,7 @@ export function TeachingPlanEditor() {
           <div className="flex flex-col gap-space-xs">
             <div className="flex items-center gap-space-sm">
               <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
-                <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+                <AppIcon name="verified" className="text-[0.875rem]" />
                 Editor de Plano MSEP
               </span>
               <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
@@ -561,7 +583,7 @@ export function TeachingPlanEditor() {
           <Sparkles size={12} /> Sentry AI
         </div>
 
-        <h2 className="text-base font-bold text-white mb-4">Dados para Geração do Plano</h2>
+        <h2 className="text-base font-bold text-on-surface mb-4">Dados para Geração do Plano</h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
           <div className="sm:col-span-2">
@@ -569,14 +591,14 @@ export function TeachingPlanEditor() {
             <input
               type="text" value={docente} onChange={e => setDocente(e.target.value)}
               placeholder="Ex: Prof. João da Silva"
-              className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-3 py-2.5 text-sm text-white outline-none transition-all"
+              className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-3 py-2.5 text-sm text-on-surface outline-none transition-all"
             />
           </div>
           <div>
             <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Semestre</label>
             <select
               value={semestre} onChange={e => setSemestre(e.target.value)}
-              className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary rounded-xl px-3 py-2.5 text-sm text-white outline-none transition-all cursor-pointer"
+              className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary rounded-xl px-3 py-2.5 text-sm text-on-surface outline-none transition-all cursor-pointer"
             >
               {['1º Semestre', '2º Semestre', '3º Semestre', '4º Semestre', '5º Semestre', '6º Semestre'].map(s => (
                 <option key={s} value={s}>{s}</option>
@@ -596,7 +618,7 @@ export function TeachingPlanEditor() {
               type="number" value={chFormativa}
               onChange={e => setChFormativa(Number(e.target.value))}
               min={0} max={mod?.hours ?? 0}
-              className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-3 py-2.5 text-sm text-white outline-none transition-all font-mono"
+              className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-3 py-2.5 text-sm text-on-surface outline-none transition-all font-mono"
             />
           </div>
           <div>
@@ -605,11 +627,11 @@ export function TeachingPlanEditor() {
               type="number" value={chSomativa}
               onChange={e => setChSomativa(Number(e.target.value))}
               min={0} max={mod?.hours ?? 0}
-              className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-3 py-2.5 text-sm text-white outline-none transition-all font-mono"
+              className="w-full bg-industrial-900 border border-industrial-700 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-3 py-2.5 text-sm text-on-surface outline-none transition-all font-mono"
             />
           </div>
           <div className="sm:col-span-2 flex items-end">
-            <div className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium ${chFormativa + chSomativa === (mod?.hours ?? 0) ? 'bg-accent/10 text-accent border border-accent/30' : 'bg-amber-500/10 text-amber-400 border border-amber-500/30'}`}>
+            <div className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium ${chFormativa + chSomativa === (mod?.hours ?? 0) ? 'bg-accent/10 text-accent border border-accent/30' : 'bg-amber-500/10 text-tertiary border border-amber-500/30'}`}>
               <CheckCircle2 size={14} />
               {chFormativa + chSomativa === (mod?.hours ?? 0) ? `Carga horária correta: ${chFormativa + chSomativa}h / ${mod?.hours}h` : `Atenção: ${chFormativa + chSomativa}h atribuídas de ${mod?.hours}h total`}
             </div>
@@ -673,7 +695,7 @@ export function TeachingPlanEditor() {
               ].map(([label, value]) => (
                 <div key={label}>
                   <p className="text-[9px] uppercase font-bold text-slate-500 mb-0.5">{label}</p>
-                  <p className="text-white font-medium">{value}</p>
+                  <p className="text-on-surface font-medium">{value}</p>
                 </div>
               ))}
             </div>
@@ -702,7 +724,7 @@ export function TeachingPlanEditor() {
             >
               <div className="flex items-center gap-3">
                 <div className="p-1.5 bg-primary/10 border border-primary/20 rounded-lg text-primary"><FlaskConical size={15} /></div>
-                <span className="font-bold text-white text-sm">2. Situação de Aprendizagem (Formativa)</span>
+                <span className="font-bold text-on-surface text-sm">2. Situação de Aprendizagem (Formativa)</span>
               </div>
               {expandedSections.situacao ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
             </button>
@@ -721,10 +743,10 @@ export function TeachingPlanEditor() {
                           })
                         }
                         rows={4}
-                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-white outline-none"
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-on-surface outline-none"
                       />
                     ) : (
-                      <p className="text-sm text-slate-300 leading-relaxed print:text-gray-700">{plan.situacaoAprendizagem.contexto}</p>
+                      <p className="text-sm text-on-surface-variant leading-relaxed print:text-gray-700">{plan.situacaoAprendizagem.contexto}</p>
                     )}
                   </div>
                   <div className="bg-industrial-900 rounded-xl p-4 border border-industrial-700/50 print:border-gray-200 print:bg-gray-50">
@@ -739,10 +761,10 @@ export function TeachingPlanEditor() {
                           })
                         }
                         rows={4}
-                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-white outline-none"
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-on-surface outline-none"
                       />
                     ) : (
-                      <p className="text-sm text-slate-300 leading-relaxed print:text-gray-700">{plan.situacaoAprendizagem.desafio}</p>
+                      <p className="text-sm text-on-surface-variant leading-relaxed print:text-gray-700">{plan.situacaoAprendizagem.desafio}</p>
                     )}
                   </div>
                 </div>
@@ -768,12 +790,12 @@ export function TeachingPlanEditor() {
                           }
                           rows={4}
                           placeholder="Um item por linha..."
-                          className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2 text-xs text-white outline-none"
+                          className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2 text-xs text-on-surface outline-none"
                         />
                       ) : (
                         <ul className="space-y-1">
                           {items.map((item, i) => (
-                            <li key={i} className="flex gap-2 text-xs text-slate-300 print:text-gray-700">
+                            <li key={i} className="flex gap-2 text-xs text-on-surface-variant print:text-gray-700">
                               <span className="text-primary mt-0.5 flex-shrink-0">›</span>
                               <span>{item}</span>
                             </li>
@@ -795,7 +817,7 @@ export function TeachingPlanEditor() {
             >
               <div className="flex items-center gap-3">
                 <div className="p-1.5 bg-primary/10 border border-primary/20 rounded-lg text-primary"><ClipboardList size={15} /></div>
-                <span className="font-bold text-white text-sm">3. Planejamento Didático</span>
+                <span className="font-bold text-on-surface text-sm">3. Planejamento Didático</span>
               </div>
               {expandedSections.didatico ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
             </button>
@@ -824,7 +846,7 @@ export function TeachingPlanEditor() {
                                     list[i] = { ...list[i], estrategia: e.target.value };
                                     setPlan({ ...plan, planejamentoDidatico: list });
                                   }}
-                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white"
+                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-on-surface"
                                 />
                               </td>
                               <td className="py-2 pr-2">
@@ -836,7 +858,7 @@ export function TeachingPlanEditor() {
                                     list[i] = { ...list[i], conteudo: e.target.value };
                                     setPlan({ ...plan, planejamentoDidatico: list });
                                   }}
-                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white"
+                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-on-surface"
                                 />
                               </td>
                               <td className="py-2 pr-2">
@@ -848,7 +870,7 @@ export function TeachingPlanEditor() {
                                     list[i] = { ...list[i], recursos: e.target.value };
                                     setPlan({ ...plan, planejamentoDidatico: list });
                                   }}
-                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white"
+                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-on-surface"
                                 />
                               </td>
                               <td className="py-2 pr-2 w-20">
@@ -860,7 +882,7 @@ export function TeachingPlanEditor() {
                                     list[i] = { ...list[i], cargaHoraria: Number(e.target.value) };
                                     setPlan({ ...plan, planejamentoDidatico: list });
                                   }}
-                                  className="w-16 bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white font-mono"
+                                  className="w-16 bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-on-surface font-mono"
                                 />
                               </td>
                               <td className="py-2 pr-2">
@@ -872,7 +894,7 @@ export function TeachingPlanEditor() {
                                     list[i] = { ...list[i], intervencao: e.target.value };
                                     setPlan({ ...plan, planejamentoDidatico: list });
                                   }}
-                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-white"
+                                  className="w-full bg-industrial-900 border border-primary/40 rounded px-2 py-1 text-xs text-on-surface"
                                 />
                               </td>
                               <td className="py-2">
@@ -882,7 +904,7 @@ export function TeachingPlanEditor() {
                                     const list = plan.planejamentoDidatico.filter((_, idx) => idx !== i);
                                     setPlan({ ...plan, planejamentoDidatico: list });
                                   }}
-                                  className="p-1.5 text-red-400 hover:bg-red-500/10 rounded cursor-pointer"
+                                  className="p-1.5 text-primary hover:bg-red-500/10 rounded cursor-pointer"
                                 >
                                   <Trash2 size={14} />
                                 </button>
@@ -891,9 +913,9 @@ export function TeachingPlanEditor() {
                           ) : (
                             <>
                               <td className="py-3 pr-4 text-primary font-semibold">{row.estrategia}</td>
-                              <td className="py-3 pr-4 text-slate-300">{row.conteudo}</td>
+                              <td className="py-3 pr-4 text-on-surface-variant">{row.conteudo}</td>
                               <td className="py-3 pr-4 text-slate-400">{row.recursos}</td>
-                              <td className="py-3 pr-4 font-mono font-bold text-white">{row.cargaHoraria}h</td>
+                              <td className="py-3 pr-4 font-mono font-bold text-on-surface">{row.cargaHoraria}h</td>
                               <td className="py-3 text-slate-400 italic">{row.intervencao}</td>
                             </>
                           )}
@@ -938,15 +960,15 @@ export function TeachingPlanEditor() {
             >
               <div className="flex items-center gap-3">
                 <div className="p-1.5 bg-accent/10 border border-accent/20 rounded-lg text-accent"><CheckCircle2 size={15} /></div>
-                <span className="font-bold text-white text-sm">4. Avaliação Formativa</span>
+                <span className="font-bold text-on-surface text-sm">4. Avaliação Formativa</span>
               </div>
               {expandedSections.formativa ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
             </button>
             {expandedSections.formativa && (
               <div className="px-6 pb-6 pt-0 print:pt-6 space-y-3">
                 <div className="flex flex-wrap gap-4 text-xs mb-3">
-                  <div><span className="text-slate-500">Instrumento: </span><span className="text-white font-medium">{plan.avaliacaoFormativa.instrumento}</span></div>
-                  <div><span className="text-slate-500">Periodicidade: </span><span className="text-white font-medium">{plan.avaliacaoFormativa.periodicidade}</span></div>
+                  <div><span className="text-slate-500">Instrumento: </span><span className="text-on-surface font-medium">{plan.avaliacaoFormativa.instrumento}</span></div>
+                  <div><span className="text-slate-500">Periodicidade: </span><span className="text-on-surface font-medium">{plan.avaliacaoFormativa.periodicidade}</span></div>
                 </div>
                 <div className="space-y-2">
                   {plan.avaliacaoFormativa.criterios.map((c, i) => (
@@ -1005,7 +1027,7 @@ export function TeachingPlanEditor() {
             >
               <div className="flex items-center gap-3">
                 <div className="p-1.5 bg-orange-500/10 border border-orange-500/20 rounded-lg text-orange-400"><FlaskConical size={15} /></div>
-                <span className="font-bold text-white text-sm">5. Situação-Problema e Avaliação Somativa</span>
+                <span className="font-bold text-on-surface text-sm">5. Situação-Problema e Avaliação Somativa</span>
               </div>
               {expandedSections.somativa ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
             </button>
@@ -1024,7 +1046,7 @@ export function TeachingPlanEditor() {
                             situacaoProblema: { ...plan.situacaoProblema, titulo: e.target.value },
                           })
                         }
-                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg px-3 py-1.5 text-sm font-bold text-white outline-none"
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg px-3 py-1.5 text-sm font-bold text-on-surface outline-none"
                       />
                       <textarea
                         value={plan.situacaoProblema.descricao}
@@ -1035,13 +1057,13 @@ export function TeachingPlanEditor() {
                           })
                         }
                         rows={3}
-                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-white outline-none"
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2.5 text-xs text-on-surface outline-none"
                       />
                     </div>
                   ) : (
                     <>
-                      <p className="text-base font-bold text-white mb-3">{plan.situacaoProblema.titulo}</p>
-                      <p className="text-sm text-slate-300 leading-relaxed mb-4">{plan.situacaoProblema.descricao}</p>
+                      <p className="text-base font-bold text-on-surface mb-3">{plan.situacaoProblema.titulo}</p>
+                      <p className="text-sm text-on-surface-variant leading-relaxed mb-4">{plan.situacaoProblema.descricao}</p>
                     </>
                   )}
                   <div>
@@ -1059,12 +1081,12 @@ export function TeachingPlanEditor() {
                           })
                         }
                         rows={3}
-                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2 text-xs text-white outline-none"
+                        className="w-full bg-industrial-800 border border-primary/40 rounded-lg p-2 text-xs text-on-surface outline-none"
                       />
                     ) : (
                       <ul className="space-y-1">
                         {plan.situacaoProblema.entregaveis.map((e, i) => (
-                          <li key={i} className="flex gap-2 text-xs text-slate-300">
+                          <li key={i} className="flex gap-2 text-xs text-on-surface-variant">
                             <span className="text-orange-400 mt-0.5 flex-shrink-0">›</span><span>{e}</span>
                           </li>
                         ))}
@@ -1136,7 +1158,7 @@ export function TeachingPlanEditor() {
             >
               <div className="flex items-center gap-3">
                 <div className="p-1.5 bg-primary/10 border border-primary/20 rounded-lg text-primary"><BarChart3 size={15} /></div>
-                <span className="font-bold text-white text-sm">6. Níveis de Desempenho</span>
+                <span className="font-bold text-on-surface text-sm">6. Níveis de Desempenho</span>
               </div>
               {expandedSections.niveis ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
             </button>
@@ -1153,21 +1175,21 @@ export function TeachingPlanEditor() {
                   <tbody className="divide-y divide-industrial-700/30">
                     {plan.niveisDesempenho.map(n => {
                       const colorMap: Record<string, string> = {
-                        'Insatisfatório': 'text-red-400',
-                        'Em Desenvolvimento': 'text-amber-400',
+                        'Insatisfatório': 'text-primary',
+                        'Em Desenvolvimento': 'text-tertiary',
                         'Satisfatório': 'text-blue-400',
-                        'Destaque': 'text-emerald-400',
+                        'Destaque': 'text-emerald-700',
                         'Excelência': 'text-primary',
                       };
                       const color = Object.keys(colorMap).find(k => n.tipo.includes(k));
                       return (
                         <tr key={n.nivel} className="hover:bg-industrial-700/20 transition-colors">
                           <td className="py-2.5 pr-6">
-                            <span className="w-7 h-7 rounded-full bg-industrial-900 border border-industrial-700 text-white font-bold text-xs flex items-center justify-center">{n.nivel}</span>
+                            <span className="w-7 h-7 rounded-full bg-industrial-900 border border-industrial-700 text-on-surface font-bold text-xs flex items-center justify-center">{n.nivel}</span>
                           </td>
-                          <td className="py-2.5 pr-6 text-slate-300">{n.criteriosAtingidos}</td>
+                          <td className="py-2.5 pr-6 text-on-surface-variant">{n.criteriosAtingidos}</td>
                           <td className={`py-2.5 pr-6 font-bold ${color ? colorMap[color] : 'text-slate-400'}`}>{n.tipo}</td>
-                          <td className="py-2.5 font-mono font-extrabold text-white text-sm">{n.notaFinal.toFixed(1)}</td>
+                          <td className="py-2.5 font-mono font-extrabold text-on-surface text-sm">{n.notaFinal.toFixed(1)}</td>
                         </tr>
                       );
                     })}
@@ -1198,14 +1220,14 @@ export function TeachingPlanEditor() {
             <button
               type="button"
               onClick={handleExportExcel}
-              className="px-4 py-2 bg-industrial-800 border border-emerald-500/30 hover:bg-emerald-500/10 text-emerald-400 rounded-xl font-bold text-sm flex items-center gap-2 transition-all cursor-pointer"
+              className="px-4 py-2 bg-industrial-800 border border-emerald-500/30 hover:bg-emerald-500/10 text-emerald-700 rounded-xl font-bold text-sm flex items-center gap-2 transition-all cursor-pointer"
             >
               <FileSpreadsheet size={15} /> Exportar Excel (.xlsx)
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="px-4 py-2 bg-industrial-800 border border-industrial-700 hover:bg-industrial-700 text-slate-300 rounded-xl font-medium text-sm flex items-center gap-2 transition-all cursor-pointer"
+              className="px-4 py-2 bg-industrial-800 border border-industrial-700 hover:bg-industrial-700 text-on-surface-variant rounded-xl font-medium text-sm flex items-center gap-2 transition-all cursor-pointer"
             >
               <Printer size={15} /> Imprimir / PDF
             </button>

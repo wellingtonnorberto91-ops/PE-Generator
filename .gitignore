@@ -32,3 +32,6 @@ Keys/
 .env.development
 .env.production
 
+# Local recordings
+*.webm
+

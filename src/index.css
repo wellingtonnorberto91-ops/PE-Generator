@@ -96,6 +96,18 @@
   .font-display-lg {
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   }
+
+  input,
+  select,
+  textarea {
+    color-scheme: light;
+  }
+}
+
+@layer components {
+  .bg-industrial-800 {
+    box-shadow: 0 1px 3px 0 rgba(26, 27, 34, 0.06), 0 1px 2px -1px rgba(26, 27, 34, 0.04);
+  }
 }
 
 /* Utilitários tipográficos do Google Stitch */
@@ -167,75 +179,4 @@
   line-height: 2.4rem;
   letter-spacing: -0.03em;
   font-weight: 700;
-}
-
-/* Harmonização automática das páginas existentes para o Tema Claro Stitch */
-.text-white {
-  color: #1a1b22 !important;
-}
-
-.bg-primary.text-white,
-.bg-primary-container.text-white,
-.bg-inverse-surface.text-white,
-.bg-tertiary.text-white,
-.bg-accent.text-white,
-.bg-red-600.text-white,
-.bg-red-500\/90.text-white,
-.bg-emerald-600.text-white,
-.bg-blue-600.text-white,
-.bg-amber-600.text-white,
-.bg-zinc-950.text-white,
-.editorial-dark-card.text-white,
-.editorial-dark-card .text-white,
-[class*="from-primary"].text-white {
-  color: #ffffff !important;
-}
-
-.text-slate-200 {
-  color: #1a1b22 !important;
-}
-
-.text-slate-300 {
-  color: #2f3038 !important;
-}
-
-.text-slate-400,
-.text-slate-500 {
-  color: #5f5e60 !important;
-}
-
-.bg-industrial-800 {
-  box-shadow: 0 1px 3px 0 rgba(26, 27, 34, 0.06), 0 1px 2px -1px rgba(26, 27, 34, 0.04);
-}
-
-[class*="bg-red-950"] {
-  background-color: #ffdad6 !important;
-}
-[class*="border-red-900"] {
-  border-color: #ffb4ab !important;
-}
-.text-red-400 {
-  color: #b70011 !important;
-}
-
-[class*="bg-amber-950"] {
-  background-color: #ffdcc3 !important;
-}
-.text-amber-400,
-.text-amber-300 {
-  color: #894900 !important;
-}
-
-[class*="bg-emerald-950"] {
-  background-color: #ecfdf5 !important;
-}
-.text-emerald-400,
-.text-emerald-300 {
-  color: #047857 !important;
-}
-
-input,
-select,
-textarea {
-  color-scheme: light !important;
 }

@@ -1,8 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { AppIcon } from '../components/ui/AppIcon';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { db, canUserViewPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { canUserViewPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { orderBy } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
+import { fetchScopedDocs } from '../services/firestoreAccess';
 
 interface ClassModule {
   name: string;
@@ -111,69 +113,51 @@ export function Dashboard() {
   const [filterTurno, setFilterTurno] = useState<string>('todos');
 
   useEffect(() => {
+    if (access.loading) return;
+    let active = true;
     const fetchAllData = async () => {
       setLoading(true);
       try {
-        const [plansSnap, studentsSnap, evalSnap, formativaSnap, attendanceSnap] = await Promise.all([
-          getDocs(query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'))),
-          getDocs(collection(db, 'students')),
-          getDocs(collection(db, 'evaluation_data')),
-          getDocs(collection(db, 'assessments_formativa')),
-          getDocs(collection(db, 'attendance_records')),
+        const [loadedClasses, studentList, evalList, formList, attList] = await Promise.all([
+          fetchScopedDocs<Omit<ClassPlan, 'id'>>('teaching_plans', access, [orderBy('startDate', 'desc')]),
+          fetchScopedDocs<Omit<Student, 'id'>>('students', access),
+          fetchScopedDocs<Omit<EvaluationDoc, 'id'>>('evaluation_data', access),
+          fetchScopedDocs<Omit<FormativaDoc, 'id'>>('assessments_formativa', access),
+          fetchScopedDocs<Omit<AttendanceRecordDoc, 'id'>>('attendance_records', access),
         ]);
 
-        const loadedClasses: ClassPlan[] = [];
-        plansSnap.forEach(d => {
-          const docData = d.data();
-          loadedClasses.push({
-            id: d.id,
-            name: docData.name || 'Sem Nome',
-            startDate: docData.startDate,
-            endDate: docData.endDate,
-            hoursPerDay: docData.hoursPerDay || 4,
-            modules: docData.modules || [],
-            createdByUid: docData.createdByUid,
-            createdByEmail: docData.createdByEmail,
-          });
-        });
-        setClasses(loadedClasses);
-        if (loadedClasses.length > 0) {
-          setSelectedClassId(loadedClasses[0].id);
+        if (!active) return;
+
+        const normalizedClasses: ClassPlan[] = loadedClasses.map(docData => ({
+          id: docData.id,
+          name: docData.name || 'Sem Nome',
+          startDate: docData.startDate,
+          endDate: docData.endDate,
+          hoursPerDay: docData.hoursPerDay || 4,
+          modules: docData.modules || [],
+          createdByUid: docData.createdByUid,
+          createdByEmail: docData.createdByEmail,
+        }));
+
+        setClasses(normalizedClasses);
+        if (normalizedClasses.length > 0) {
+          setSelectedClassId(normalizedClasses[0].id);
         }
-
-        const studentList: Student[] = [];
-        studentsSnap.forEach(d => {
-          studentList.push({ id: d.id, ...d.data() } as Student);
-        });
         setAllStudents(studentList);
-
-        const evalList: EvaluationDoc[] = [];
-        evalSnap.forEach(d => {
-          evalList.push({ id: d.id, ...d.data() } as EvaluationDoc);
-        });
         setEvaluationDocs(evalList);
-
-        const formList: FormativaDoc[] = [];
-        formativaSnap.forEach(d => {
-          formList.push({ id: d.id, ...d.data() } as FormativaDoc);
-        });
         setFormativaDocs(formList);
-
-        const attList: AttendanceRecordDoc[] = [];
-        attendanceSnap.forEach(d => {
-          attList.push({ id: d.id, ...d.data() } as AttendanceRecordDoc);
-        });
         setAttendanceDocs(attList);
       } catch (e) {
         console.error('Erro ao carregar dados consolidados no Dashboard', e);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchAllData();
-  }, []);
+    return () => { active = false; };
+  }, [access]);
 
-  const computeStudentRealMetrics = (
+  const computeStudentRealMetrics = useCallback((
     student: Student,
     classId: string,
     moduleIdxFilter?: number
@@ -256,7 +240,7 @@ export function Dashboard() {
       hasData,
       status,
     };
-  };
+  }, [classes, evaluationDocs, formativaDocs, attendanceDocs]);
 
   const classStudents = useMemo(() => {
     if (!selectedClassId) return [];
@@ -266,7 +250,7 @@ export function Dashboard() {
   const studentMetrics = useMemo<StudentMetrics[]>(() => {
     if (classStudents.length === 0) return [];
     return classStudents.map(s => computeStudentRealMetrics(s, selectedClassId, selectedModuleIndex));
-  }, [classStudents, selectedClassId, selectedModuleIndex, evaluationDocs, formativaDocs, attendanceDocs, classes]);
+  }, [classStudents, selectedClassId, selectedModuleIndex, computeStudentRealMetrics]);
 
   const activeClassSummary = useMemo(() => {
     if (studentMetrics.length === 0) {
@@ -341,7 +325,7 @@ export function Dashboard() {
         deviation: Math.round(deviation * 10) / 10,
       };
     });
-  }, [classes, allStudents, evaluationDocs, formativaDocs, attendanceDocs]);
+  }, [classes, allStudents, computeStudentRealMetrics]);
 
   const filteredClassSummaries = useMemo(() => {
     return allClassSummaries.filter(cs => {
@@ -469,7 +453,7 @@ export function Dashboard() {
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-24 gap-3">
-        <span className="material-symbols-outlined animate-spin text-primary text-[2rem]">progress_activity</span>
+        <AppIcon name="progress_activity" className="animate-spin text-primary text-[2rem]" />
         <p className="font-body-sm text-secondary">Sincronizando indicadores pedagógicos do Firestore...</p>
       </div>
     );
@@ -491,7 +475,7 @@ export function Dashboard() {
               onClick={() => setViewMode('geral')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm cursor-pointer transition-colors"
             >
-              <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+              <AppIcon name="arrow_back" className="text-[16px]" />
               Voltar ao Painel Estratégico
             </button>
             <h1 className="font-headline-lg text-on-surface tracking-tight">
@@ -521,7 +505,7 @@ export function Dashboard() {
               onClick={() => navigate(`/classes/${selectedClassId}/modules/${selectedModuleIndex}/teaching-plan`)}
               className="px-4 py-2 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-sm font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
             >
-              <span className="material-symbols-outlined text-[16px]">edit_document</span>
+              <AppIcon name="edit_document" className="text-[16px]" />
               Abrir Plano de Ensino
             </button>
           </div>
@@ -619,43 +603,31 @@ export function Dashboard() {
   }
 
   // Dados para as 3 barras do Gráfico SVG estilo Google Stitch
+  const buildBarMetric = (
+    summary: ClassSummary | undefined,
+    fallbackLabel: string,
+    x1: number,
+    x2: number
+  ) => {
+    const avg = summary?.averageGrade || 0;
+    const hasScore = avg > 0;
+    const currHeight = hasScore ? Math.max(8, Math.round((avg / 100) * 180)) : 0;
+    const prevAvg = hasScore ? Math.max(0, avg - 6) : 0;
+    const prevHeight = prevAvg > 0 ? Math.max(6, Math.round((prevAvg / 100) * 180)) : 0;
+    return {
+      label: summary?.name.slice(0, 22) || fallbackLabel,
+      prevHeight,
+      currHeight,
+      displayVal: `${avg}%`,
+      x1,
+      x2,
+    };
+  };
+
   const chartBars = [
-    {
-      label: filteredClassSummaries[0]?.name.slice(0, 22) || 'Módulo Básico I',
-      prevHeight: 138,
-      currHeight: filteredClassSummaries[0]?.averageGrade
-        ? Math.max(25, Math.round((filteredClassSummaries[0].averageGrade / 100) * 180))
-        : 156,
-      displayVal: filteredClassSummaries[0]?.averageGrade
-        ? `${filteredClassSummaries[0].averageGrade}%`
-        : '0%',
-      x1: 80,
-      x2: 120,
-    },
-    {
-      label: filteredClassSummaries[1]?.name.slice(0, 22) || 'Módulo Técnico II',
-      prevHeight: 126,
-      currHeight: filteredClassSummaries[1]?.averageGrade
-        ? Math.max(25, Math.round((filteredClassSummaries[1].averageGrade / 100) * 180))
-        : 140,
-      displayVal: filteredClassSummaries[1]?.averageGrade
-        ? `${filteredClassSummaries[1].averageGrade}%`
-        : '0%',
-      x1: 260,
-      x2: 300,
-    },
-    {
-      label: filteredClassSummaries[2]?.name.slice(0, 22) || 'Módulo Específico III',
-      prevHeight: 118,
-      currHeight: filteredClassSummaries[2]?.averageGrade
-        ? Math.max(25, Math.round((filteredClassSummaries[2].averageGrade / 100) * 180))
-        : 134,
-      displayVal: filteredClassSummaries[2]?.averageGrade
-        ? `${filteredClassSummaries[2].averageGrade}%`
-        : '0%',
-      x1: 440,
-      x2: 480,
-    },
+    buildBarMetric(filteredClassSummaries[0], 'Módulo Básico I', 80, 120),
+    buildBarMetric(filteredClassSummaries[1], 'Módulo Técnico II', 260, 300),
+    buildBarMetric(filteredClassSummaries[2], 'Módulo Específico III', 440, 480),
   ];
 
   // ==========================================
@@ -668,7 +640,7 @@ export function Dashboard() {
         <div className="flex flex-col gap-1 min-w-0">
           <div className="flex items-center gap-space-xs flex-wrap">
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed text-primary font-label-sm font-bold uppercase tracking-wider">
-              <span className="material-symbols-outlined text-[14px]">verified</span>
+              <AppIcon name="verified" className="text-[14px]" />
               Unidade Central
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
@@ -694,7 +666,7 @@ export function Dashboard() {
             onClick={() => navigate('/schedules')}
             className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md transition-colors shadow-sm cursor-pointer"
           >
-            <span className="material-symbols-outlined text-tertiary text-[1.125rem]">event_note</span>
+            <AppIcon name="event_note" className="text-tertiary text-[1.125rem]" />
             <span>Cronogramas &amp; Chamada</span>
           </button>
           <button
@@ -702,7 +674,7 @@ export function Dashboard() {
             onClick={() => navigate('/teaching-plans')}
             className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-inverse-surface hover:bg-on-background text-inverse-on-surface font-label-md transition-colors shadow-sm cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[1.125rem]">file_download</span>
+            <AppIcon name="file_download" className="text-[1.125rem]" />
             <span>Exportar Planos (.xlsx)</span>
           </button>
           <button
@@ -710,7 +682,7 @@ export function Dashboard() {
             onClick={() => navigate('/classes')}
             className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md font-bold transition-all shadow-md active:scale-95 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[1.125rem]">note_add</span>
+            <AppIcon name="note_add" className="text-[1.125rem]" />
             <span>+ Nova Turma / Matriz IA</span>
           </button>
         </div>
@@ -729,13 +701,13 @@ export function Dashboard() {
               </div>
             </div>
             <div className="w-9 h-9 rounded-lg bg-amber-50 flex items-center justify-center text-amber-700">
-              <span className="material-symbols-outlined text-[1.25rem]">fact_check</span>
+              <AppIcon name="fact_check" className="text-[1.25rem]" />
             </div>
           </div>
           <div className="mt-4 flex flex-col gap-1.5">
             <div className="flex items-center justify-between font-body-sm">
               <span className="text-emerald-700 font-semibold flex items-center gap-0.5">
-                <span className="material-symbols-outlined text-[14px]">trending_up</span> Real
+                <AppIcon name="trending_up" className="text-[14px]" /> Real
               </span>
               <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-tertiary-fixed text-on-tertiary-fixed-variant">
                 {schoolSummary.attendanceRate >= 75 ? 'Meta Atingida' : 'Acompanhamento'}
@@ -758,7 +730,7 @@ export function Dashboard() {
               </div>
             </div>
             <div className="w-9 h-9 rounded-lg bg-surface-container flex items-center justify-center text-on-surface">
-              <span className="material-symbols-outlined text-[1.25rem]">workspace_premium</span>
+              <AppIcon name="workspace_premium" className="text-[1.25rem]" />
             </div>
           </div>
           <div className="mt-4 flex items-center justify-between">
@@ -785,7 +757,7 @@ export function Dashboard() {
               </div>
             </div>
             <div className="w-9 h-9 rounded-lg bg-error-container flex items-center justify-center text-on-error-container">
-              <span className="material-symbols-outlined text-[1.25rem]">crisis_alert</span>
+              <AppIcon name="crisis_alert" className="text-[1.25rem]" />
             </div>
           </div>
           <div className="mt-4 flex items-center justify-between">
@@ -808,7 +780,7 @@ export function Dashboard() {
               </div>
             </div>
             <div className="w-9 h-9 rounded-lg bg-surface-container-high flex items-center justify-center text-on-surface">
-              <span className="material-symbols-outlined text-[1.25rem]">auto_stories</span>
+              <AppIcon name="auto_stories" className="text-[1.25rem]" />
             </div>
           </div>
           <div className="mt-4 flex items-center justify-between font-body-sm">
@@ -833,12 +805,12 @@ export function Dashboard() {
               </div>
             </div>
             <div className="w-9 h-9 rounded-lg bg-surface-container flex items-center justify-center text-on-surface">
-              <span className="material-symbols-outlined text-[1.25rem]">verified_user</span>
+              <AppIcon name="verified_user" className="text-[1.25rem]" />
             </div>
           </div>
           <div className="mt-4 flex items-center justify-between">
             <span className="font-label-sm text-emerald-700 font-semibold flex items-center gap-1">
-              <span className="material-symbols-outlined text-[14px]">shield</span> Seguro
+              <AppIcon name="shield" className="text-[14px]" /> Seguro
             </span>
             <span className="font-body-sm text-secondary">Admin Único Ativo</span>
           </div>
@@ -957,7 +929,7 @@ export function Dashboard() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-xs">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary">
-                  <span className="material-symbols-outlined text-[1.25rem]">history_edu</span>
+                  <AppIcon name="history_edu" className="text-[1.25rem]" />
                 </div>
                 <div>
                   <h2 className="font-headline-sm text-on-surface">
@@ -974,7 +946,7 @@ export function Dashboard() {
                 className="inline-flex items-center gap-1 text-primary hover:text-on-primary-fixed-variant font-label-md font-bold cursor-pointer"
               >
                 Ver Todas as {classes.length} Turmas
-                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+                <AppIcon name="arrow_forward" className="text-[16px]" />
               </button>
             </div>
 
@@ -1039,7 +1011,7 @@ export function Dashboard() {
                           onClick={() => handleDrillDown(cs.id)}
                           className="flex-1 py-2 px-3 rounded bg-inverse-surface hover:bg-on-background text-inverse-on-surface font-label-sm font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-[14px]">analytics</span>
+                          <AppIcon name="analytics" className="text-[14px]" />
                           Detalhar Turma
                         </button>
                         <button
@@ -1047,7 +1019,7 @@ export function Dashboard() {
                           onClick={() => navigate(`/classes/${cs.id}/modules/0/teaching-plan`)}
                           className="flex-1 py-2 px-3 rounded bg-primary-container hover:bg-primary text-on-primary-container font-label-sm font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-[14px]">menu_book</span>
+                          <AppIcon name="menu_book" className="text-[14px]" />
                           Plano de Ensino
                         </button>
                       </div>
@@ -1074,7 +1046,7 @@ export function Dashboard() {
                 onClick={() => navigate('/units')}
                 className="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm font-semibold flex items-center gap-1 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[14px]">tune</span>
+                <AppIcon name="tune" className="text-[14px]" />
                 Ver Unidades
               </button>
             </div>
@@ -1143,7 +1115,7 @@ export function Dashboard() {
                             onClick={() => navigate(`/classes/${row.classId}/modules/${row.modIdx}/teaching-plan`)}
                             className="p-1 rounded hover:bg-surface-container text-secondary hover:text-on-surface cursor-pointer"
                           >
-                            <span className="material-symbols-outlined text-[18px]">chevron_right</span>
+                            <AppIcon name="chevron_right" className="text-[18px]" />
                           </button>
                         </td>
                       </tr>
@@ -1176,7 +1148,7 @@ export function Dashboard() {
               {/* Alert 1: Planos Pendentes */}
               <div className="flex items-start gap-space-sm p-3 rounded-lg bg-error-container/40 hover:bg-error-container/60 transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-error-container text-on-error-container flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[1.125rem]">menu_book</span>
+                  <AppIcon name="menu_book" className="text-[1.125rem]" />
                 </div>
                 <div className="flex flex-col min-w-0 flex-1">
                   <div className="flex items-center justify-between">
@@ -1203,7 +1175,7 @@ export function Dashboard() {
               {/* Alert 2: Frequência e Chamada QR */}
               <div className="flex items-start gap-space-sm p-3 rounded-lg bg-surface-container-low hover:bg-surface-container transition-colors">
                 <div className="w-8 h-8 rounded-lg bg-tertiary-fixed text-on-tertiary-fixed flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[1.125rem]">qr_code_2</span>
+                  <AppIcon name="qr_code_2" className="text-[1.125rem]" />
                 </div>
                 <div className="flex flex-col min-w-0 flex-1">
                   <div className="flex items-center justify-between">
@@ -1231,7 +1203,7 @@ export function Dashboard() {
               {access.isAdmin && (
                 <div className="flex items-start gap-space-sm p-3 rounded-lg bg-surface-container-low hover:bg-surface-container transition-colors">
                   <div className="w-8 h-8 rounded-lg bg-surface-container-high text-on-surface flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[1.125rem]">admin_panel_settings</span>
+                    <AppIcon name="admin_panel_settings" className="text-[1.125rem]" />
                   </div>
                   <div className="flex flex-col min-w-0 flex-1">
                     <div className="flex items-center justify-between">
@@ -1262,7 +1234,7 @@ export function Dashboard() {
           <div className="flex flex-col bg-surface-container-lowest p-space-md sm:p-space-lg rounded-xl shadow-sm gap-space-md">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-tertiary text-[1.25rem]">event_upcoming</span>
+                <AppIcon name="event_upcoming" className="text-tertiary text-[1.25rem]" />
                 <h2 className="font-headline-sm text-on-surface">Marcos Pedagógicos</h2>
               </div>
               <button
@@ -1319,7 +1291,7 @@ export function Dashboard() {
             <div className="flex flex-col gap-2 mt-2">
               <div className="flex items-center justify-between p-2 rounded bg-surface-container-low">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[16px] text-on-surface">database</span>
+                  <AppIcon name="database" className="text-[16px] text-on-surface" />
                   <span className="font-label-sm text-on-surface font-semibold">Firebase Firestore</span>
                 </div>
                 <span className="font-label-sm text-[11px] text-emerald-700 font-bold bg-emerald-100 px-2 py-0.5 rounded">
@@ -1328,7 +1300,7 @@ export function Dashboard() {
               </div>
               <div className="flex items-center justify-between p-2 rounded bg-surface-container-low">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[16px] text-on-surface">auto_awesome</span>
+                  <AppIcon name="auto_awesome" className="text-[16px] text-on-surface" />
                   <span className="font-label-sm text-on-surface font-semibold">Motor Sentry AI (Gemini)</span>
                 </div>
                 <span className="font-label-sm text-[11px] text-on-surface font-medium bg-surface-container px-2 py-0.5 rounded">
@@ -1337,7 +1309,7 @@ export function Dashboard() {
               </div>
               <div className="flex items-center justify-between p-2 rounded bg-surface-container-low">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[16px] text-on-surface">table_view</span>
+                  <AppIcon name="table_view" className="text-[16px] text-on-surface" />
                   <span className="font-label-sm text-on-surface font-semibold">Exportador ExcelJS (.xlsx)</span>
                 </div>
                 <span className="font-label-sm text-[11px] text-tertiary font-bold bg-tertiary-fixed px-2 py-0.5 rounded">
@@ -1346,7 +1318,7 @@ export function Dashboard() {
               </div>
               <div className="flex items-center justify-between p-2 rounded bg-surface-container-low">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[16px] text-on-surface">shield_person</span>
+                  <AppIcon name="shield_person" className="text-[16px] text-on-surface" />
                   <span className="font-label-sm text-on-surface font-semibold">RBAC Admin Único</span>
                 </div>
                 <span className="font-label-sm text-[11px] text-emerald-700 font-bold bg-emerald-100 px-2 py-0.5 rounded">

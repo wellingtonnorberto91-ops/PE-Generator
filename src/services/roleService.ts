@@ -13,15 +13,13 @@ import {
   hasValidConfig,
   SUPER_ADMIN_EMAIL,
   isSuperAdminEmail,
-  type UserAccessProfile,
 } from '../firebase/config';
 
-export interface ManagedUser extends UserAccessProfile {
-  uid: string;
-}
+import type { ManagedUser } from '../types';
+export type { ManagedUser };
 
 export async function getUsers(): Promise<ManagedUser[]> {
-  if (!db || Object.keys(db).length === 0) {
+  if (!db) {
     return [
       {
         uid: 'admin-wellington-uid',
@@ -72,9 +70,10 @@ export async function getUsers(): Promise<ManagedUser[]> {
 export async function createUser(
   email: string,
   password: string,
-  _role: 'admin' | 'user' = 'user',
+  role: 'admin' | 'user' = 'user',
   extra?: { name?: string; phone?: string; department?: string; canEdit?: boolean }
 ) {
+  void role;
   const cleanEmail = email.trim();
   const isSoleAdmin = isSuperAdminEmail(cleanEmail);
   const finalRole: 'admin' | 'user' = isSoleAdmin ? 'admin' : 'user';
@@ -108,7 +107,7 @@ export async function createUser(
     approvedAt: now,
   };
 
-  if (db && Object.keys(db).length > 0) {
+  if (db) {
     await setDoc(doc(db, 'users', uid), profileData, { merge: true });
     await setDoc(doc(db, 'roles', uid), { isAdmin: isSoleAdmin }, { merge: true });
   }
@@ -150,7 +149,7 @@ export async function registerPreSignupUser(params: {
     createdAt: now,
   };
 
-  if (db && Object.keys(db).length > 0) {
+  if (db) {
     await setDoc(doc(db, 'users', uid), profile, { merge: true });
     await setDoc(doc(db, 'roles', uid), { isAdmin: isSoleAdmin }, { merge: true });
   }
@@ -223,7 +222,7 @@ export async function updateUserPermissions(
   uid: string,
   updates: { status?: 'pending' | 'approved' | 'blocked'; canEdit?: boolean }
 ) {
-  if (!db || Object.keys(db).length === 0) return;
+  if (!db) return;
   const payload: Record<string, unknown> = {
     ...updates,
     updatedAt: new Date().toISOString(),
@@ -234,15 +233,16 @@ export async function updateUserPermissions(
   await setDoc(doc(db, 'users', uid), payload, { merge: true });
 }
 
-export async function updateUserRole(uid: string, _role: 'admin' | 'user') {
-  if (!db || Object.keys(db).length === 0) return;
+export async function updateUserRole(uid: string, role: 'admin' | 'user') {
+  void role;
+  if (!db) return;
   // Bloqueia promoção de qualquer outro usuário para admin
   await setDoc(doc(db, 'users', uid), { role: 'user' }, { merge: true });
   await setDoc(doc(db, 'roles', uid), { isAdmin: false }, { merge: true });
 }
 
 export async function deleteUser(uid: string) {
-  if (db && Object.keys(db).length > 0) {
+  if (db) {
     await deleteDoc(doc(db, 'users', uid));
     await deleteDoc(doc(db, 'roles', uid));
   }

@@ -1,14 +1,16 @@
+import { AppIcon } from '../components/ui/AppIcon';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dropzone } from '../components/ui/Dropzone';
-import { showToast } from '../components/ui/Toast';
+import { showToast } from '../components/ui/toastBus';
 import { extractDataFromFile, type ExtractedTeachingPlan } from '../features/ai-core/gemini';
 import { calculateEndDate } from '../features/calendar/engine';
 import { BookOpen, Sparkles, Loader2, Play, Edit3, Plus, Lock, Unlock } from 'lucide-react';
-import { db, canUserViewPlan, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
-import { collection, addDoc, getDocs, query, orderBy, doc, updateDoc } from 'firebase/firestore';
+import { db, isFirestoreReady, canUserViewPlan, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { collection, addDoc, orderBy, doc, updateDoc } from 'firebase/firestore';
 import { StudentsAndDossier } from '../components/classes/StudentsAndDossier';
 import { useAuthAccess } from '../hooks/useAdmin';
+import { fetchScopedDocs } from '../services/firestoreAccess';
 
 interface TeachingPlan {
   id?: string;
@@ -63,13 +65,11 @@ export function Classes() {
   const [showCreateArea, setShowCreateArea] = useState(false);
 
   const fetchPlans = async () => {
+    if (access.loading) return;
     try {
-      const q = query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'));
-      const querySnapshot = await getDocs(q);
-      const data: TeachingPlan[] = [];
-      querySnapshot.forEach((doc) => {
-        data.push({ id: doc.id, ...doc.data() } as TeachingPlan);
-      });
+      const data = await fetchScopedDocs<Omit<TeachingPlan, 'id'>>('teaching_plans', access, [
+        orderBy('startDate', 'desc'),
+      ]);
       setPlans(data);
     } catch (error) {
       console.error("Erro ao buscar planos", error);
@@ -79,15 +79,13 @@ export function Classes() {
   };
 
   useEffect(() => {
+    if (access.loading) return;
     let active = true;
     const load = async () => {
       try {
-        const q = query(collection(db, 'teaching_plans'), orderBy('startDate', 'desc'));
-        const querySnapshot = await getDocs(q);
-        const data: TeachingPlan[] = [];
-        querySnapshot.forEach((doc) => {
-          data.push({ id: doc.id, ...doc.data() } as TeachingPlan);
-        });
+        const data = await fetchScopedDocs<Omit<TeachingPlan, 'id'>>('teaching_plans', access, [
+          orderBy('startDate', 'desc'),
+        ]);
         if (active) {
           setPlans(data);
           setFetching(false);
@@ -101,7 +99,7 @@ export function Classes() {
     };
     load();
     return () => { active = false; };
-  }, []);
+  }, [access]);
 
   const handleFileUpload = async (files: File[]) => {
     const file = files[0];
@@ -194,10 +192,9 @@ export function Classes() {
     }
 
     try {
-      // 1. Fetch holidays from database
-      const hSnap = await getDocs(collection(db, 'calendars'));
-      const holidaysList: string[] = [];
-      hSnap.forEach(d => holidaysList.push(d.data().date));
+      // 1. Fetch holidays from database (RBAC scoped)
+      const holidayDocs = await fetchScopedDocs<{ date: string }>('calendars', access);
+      const holidaysList: string[] = holidayDocs.map(d => d.date).filter(Boolean);
 
       // 2. Call Logistics Engine
       const result = calculateEndDate({
@@ -222,6 +219,11 @@ export function Classes() {
         createdByEmail: access.email || '',
         editAuthorized: access.isAdmin,
       };
+
+      if (!isFirestoreReady() || !db) {
+        showToast('Modo local sem Firebase configurado: configure o .env para persistir turmas.', 'info');
+        return;
+      }
 
       await addDoc(collection(db, 'teaching_plans'), newPlan);
       showToast(`Turma planejada com sucesso! Fim do curso calculado para: ${result.endDate}`, 'success');
@@ -250,7 +252,7 @@ export function Classes() {
         <div className="flex flex-col gap-space-xs">
           <div className="flex items-center gap-space-sm">
             <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
-              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              <AppIcon name="verified" className="text-[0.875rem]" />
               Secretaria &amp; Matrículas
             </span>
             <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
@@ -279,7 +281,7 @@ export function Classes() {
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              <span className="material-symbols-outlined text-[1rem]">groups</span>
+              <AppIcon name="groups" className="text-[1rem]" />
               Turmas Planejadas
             </button>
             <button
@@ -291,7 +293,7 @@ export function Classes() {
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              <span className="material-symbols-outlined text-[1rem]">folder_shared</span>
+              <AppIcon name="folder_shared" className="text-[1rem]" />
               Alunos &amp; Dossiê Digital
             </button>
           </div>
@@ -302,9 +304,7 @@ export function Classes() {
               onClick={() => setShowCreateArea(!showCreateArea)}
               className="h-10 px-space-md rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md flex items-center gap-space-xs transition-all shadow-sm cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[1.125rem]">
-                {showCreateArea ? 'expand_less' : 'add'}
-              </span>
+              <AppIcon name={showCreateArea ? 'expand_less' : 'add'} className="text-[1.125rem]" />
               <span>{showCreateArea ? 'Recolher Importação' : 'Nova Turma'}</span>
             </button>
           )}
@@ -320,7 +320,7 @@ export function Classes() {
             <Sparkles size={14} /> Sentry AI
           </div>
           
-          <h2 className="text-lg font-medium text-white mb-4 flex items-center gap-2">
+          <h2 className="text-lg font-medium text-on-surface mb-4 flex items-center gap-2">
             <BookOpen size={20} className="text-primary" />
             Importação de Grade / Matriz
           </h2>
@@ -328,7 +328,7 @@ export function Classes() {
           {loading ? (
             <div className="h-64 border-2 border-dashed border-primary/50 bg-primary/5 rounded-xl flex flex-col items-center justify-center">
               <Loader2 className="w-12 h-12 text-primary animate-spin mb-4" />
-              <p className="text-slate-300 font-medium">Sentry AI lendo a Matriz Curricular...</p>
+              <p className="text-on-surface-variant font-medium">Sentry AI lendo a Matriz Curricular...</p>
             </div>
           ) : (
             <div className="space-y-4">
@@ -351,7 +351,7 @@ export function Classes() {
                 <button
                   type="button"
                   onClick={handleCreateManualPlan}
-                  className="px-5 py-2.5 bg-industrial-900 hover:bg-industrial-750 text-slate-300 hover:text-white border border-industrial-700 hover:border-industrial-600 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
+                  className="px-5 py-2.5 bg-industrial-900 hover:bg-industrial-750 text-on-surface-variant hover:text-on-surface border border-industrial-700 hover:border-industrial-600 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
                 >
                   <Plus size={14} className="text-primary" />
                   Criar Turma Manualmente (Sem Arquivo)
@@ -365,23 +365,23 @@ export function Classes() {
       {/* Checkout Engine Panel */}
       {tempPlanData && (
         <div className="bg-industrial-800 border border-primary/30 rounded-xl p-6 relative shadow-[0_0_15px_rgba(59,130,246,0.1)]">
-          <h2 className="text-xl font-medium text-white mb-4">Configuração Logística da Turma</h2>
+          <h2 className="text-xl font-medium text-on-surface mb-4">Configuração Logística da Turma</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             <div className="space-y-4">
               <div>
-                <label className="block text-sm text-slate-300 mb-1">Nome da Turma</label>
+                <label className="block text-sm text-on-surface-variant mb-1">Nome da Turma</label>
                 <input 
                   type="text" 
                   value={className} 
                   onChange={e => setClassName(e.target.value)} 
-                  className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-white focus:border-primary outline-none text-sm" 
+                  className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-on-surface focus:border-primary outline-none text-sm" 
                 />
               </div>
 
               <div className="bg-industrial-900 p-4 rounded-lg border border-industrial-700 space-y-4">
                 <div className="flex justify-between items-center border-b border-industrial-750 pb-2">
                   <div className="space-y-0.5">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 font-mono">Estrutura Curricular</h4>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant font-mono">Estrutura Curricular</h4>
                     <p className="text-[9px] text-slate-500 font-mono">Carga Horária Total: <span className="text-primary font-bold">{tempPlanData.totalHours}h</span></p>
                   </div>
                   <button 
@@ -408,7 +408,7 @@ export function Classes() {
                           setTempPlanData({...tempPlanData, modules: updated});
                         }}
                         placeholder="Nome do Módulo"
-                        className="flex-1 bg-industrial-900 border border-industrial-700 rounded p-1 text-[11px] text-white focus:border-primary outline-none"
+                        className="flex-1 bg-industrial-900 border border-industrial-700 rounded p-1 text-[11px] text-on-surface focus:border-primary outline-none"
                       />
                       <input 
                         type="number" 
@@ -420,7 +420,7 @@ export function Classes() {
                           setTempPlanData({...tempPlanData, modules: updated, totalHours: newTotal});
                         }}
                         placeholder="C.H."
-                        className="w-16 bg-industrial-900 border border-industrial-700 rounded p-1 text-[11px] text-white text-center focus:border-primary outline-none font-bold"
+                        className="w-16 bg-industrial-900 border border-industrial-700 rounded p-1 text-[11px] text-on-surface text-center focus:border-primary outline-none font-bold"
                         min={1}
                       />
                       {tempPlanData.modules.length > 1 && (
@@ -431,7 +431,7 @@ export function Classes() {
                             const newTotal = updated.reduce((sum, m) => sum + m.hours, 0);
                             setTempPlanData({...tempPlanData, modules: updated, totalHours: newTotal});
                           }}
-                          className="text-red-500 hover:text-red-400 text-xs px-1 cursor-pointer font-bold"
+                          className="text-red-500 hover:text-primary text-xs px-1 cursor-pointer font-bold"
                         >
                           ✕
                         </button>
@@ -444,19 +444,19 @@ export function Classes() {
 
             <div className="space-y-4">
               <div>
-                <label className="block text-sm text-slate-300 mb-1">Data de Início</label>
-                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-white [color-scheme:dark]" />
+                <label className="block text-sm text-on-surface-variant mb-1">Data de Início</label>
+                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-on-surface [color-scheme:dark]" />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm text-slate-300 mb-1">Horas por Dia</label>
-                  <input type="number" min={1} max={12} value={hoursPerDay} onChange={e => setHoursPerDay(Number(e.target.value))} className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-white" />
+                  <label className="block text-sm text-on-surface-variant mb-1">Horas por Dia</label>
+                  <input type="number" min={1} max={12} value={hoursPerDay} onChange={e => setHoursPerDay(Number(e.target.value))} className="w-full bg-industrial-900 border border-industrial-700 rounded p-2 text-on-surface" />
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm text-slate-300 mb-2">Dias com Aula</label>
+                <label className="block text-sm text-on-surface-variant mb-2">Dias com Aula</label>
                 <div className="flex gap-2">
                   {weekDays.map(d => (
                     <button key={d.id} type="button" onClick={(e) => { e.preventDefault(); toggleDay(d.id); }} className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${(Array.isArray(selectedDays) ? selectedDays : []).some(sd => Number(sd) === d.id) ? 'bg-primary text-white' : 'bg-industrial-900 text-slate-400 border border-industrial-700'}`}>
@@ -471,7 +471,7 @@ export function Classes() {
           {/* Painel MSEP Sentry AI */}
           {tempPlanData.msep && (
             <details className="group mt-8 pt-6 border-t border-industrial-700">
-              <summary className="flex justify-between items-center cursor-pointer font-bold text-xs uppercase text-slate-400 hover:text-white select-none transition-colors mb-4">
+              <summary className="flex justify-between items-center cursor-pointer font-bold text-xs uppercase text-slate-400 hover:text-on-surface select-none transition-colors mb-4">
                 <span className="flex items-center gap-2">
                   <BookOpen size={16} className="text-primary group-open:animate-spin" />
                   Dados e Metodologia MSEP Extraídos (Opcional - Expandir para Editar)
@@ -486,7 +486,7 @@ export function Classes() {
                     <textarea 
                       value={tempPlanData!.msep!.objetivoGeral} 
                       onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, objetivoGeral: e.target.value}})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-white h-10 outline-none focus:border-primary text-[11px] resize-none"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-on-surface h-10 outline-none focus:border-primary text-[11px] resize-none"
                     />
                   </div>
                   
@@ -495,7 +495,7 @@ export function Classes() {
                     <textarea 
                       value={tempPlanData!.msep!.capacidadesBasicas.join(', ')} 
                       onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, capacidadesBasicas: e.target.value.split(',').map((s:string) => s.trim())}})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-white h-10 outline-none focus:border-primary text-[11px] resize-none"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-on-surface h-10 outline-none focus:border-primary text-[11px] resize-none"
                     />
                   </div>
 
@@ -504,7 +504,7 @@ export function Classes() {
                     <textarea 
                       value={tempPlanData!.msep!.capacidadesTecnicas.join(', ')} 
                       onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, capacidadesTecnicas: e.target.value.split(',').map((s:string) => s.trim())}})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-white h-10 outline-none focus:border-primary text-[11px] resize-none"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-on-surface h-10 outline-none focus:border-primary text-[11px] resize-none"
                     />
                   </div>
 
@@ -513,7 +513,7 @@ export function Classes() {
                     <textarea 
                       value={tempPlanData!.msep!.capacidadesSocioemocionais.join(', ')} 
                       onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, capacidadesSocioemocionais: e.target.value.split(',').map((s:string) => s.trim())}})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-white h-10 outline-none focus:border-primary text-[11px] resize-none"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-on-surface h-10 outline-none focus:border-primary text-[11px] resize-none"
                     />
                   </div>
 
@@ -522,7 +522,7 @@ export function Classes() {
                     <textarea 
                       value={tempPlanData!.msep!.conhecimentos.join(', ')} 
                       onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, conhecimentos: e.target.value.split(',').map((s:string) => s.trim())}})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-white h-10 outline-none focus:border-primary text-[11px] resize-none"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-on-surface h-10 outline-none focus:border-primary text-[11px] resize-none"
                     />
                   </div>
 
@@ -532,7 +532,7 @@ export function Classes() {
                       type="text"
                       value={tempPlanData!.msep!.infraestrutura} 
                       onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, infraestrutura: e.target.value}})}
-                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-white text-[11px] outline-none focus:border-primary"
+                      className="w-full bg-industrial-900 border border-industrial-700 rounded p-1.5 text-on-surface text-[11px] outline-none focus:border-primary"
                     />
                   </div>
                 </div>
@@ -553,7 +553,7 @@ export function Classes() {
                       <textarea 
                         value={tempPlanData!.msep!.situacoesAprendizagem} 
                         onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, situacoesAprendizagem: e.target.value}})}
-                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-white h-12 focus:border-primary focus:ring-1 focus:ring-primary text-[11px] resize-none"
+                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-on-surface h-12 focus:border-primary focus:ring-1 focus:ring-primary text-[11px] resize-none"
                       />
                     </div>
 
@@ -562,7 +562,7 @@ export function Classes() {
                       <textarea 
                         value={tempPlanData!.msep!.atividadesPraticas.join(', ')} 
                         onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, atividadesPraticas: e.target.value.split(',').map((s:string) => s.trim())}})}
-                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-white h-10 text-[11px] resize-none"
+                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-on-surface h-10 text-[11px] resize-none"
                       />
                     </div>
 
@@ -571,7 +571,7 @@ export function Classes() {
                       <textarea 
                         value={tempPlanData!.msep!.estrategiasEnsino} 
                         onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, estrategiasEnsino: e.target.value}})}
-                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-white h-10 text-[11px] resize-none"
+                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-on-surface h-10 text-[11px] resize-none"
                       />
                     </div>
 
@@ -580,7 +580,7 @@ export function Classes() {
                       <textarea 
                         value={tempPlanData!.msep!.criteriosAvaliacao} 
                         onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, criteriosAvaliacao: e.target.value}})}
-                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-white h-10 text-[11px] resize-none"
+                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-on-surface h-10 text-[11px] resize-none"
                       />
                     </div>
                     
@@ -590,7 +590,7 @@ export function Classes() {
                         type="text"
                         value={tempPlanData!.msep!.instrumentosAvaliacao.join(', ')} 
                         onChange={e => setTempPlanData({...tempPlanData!, msep: {...tempPlanData!.msep!, instrumentosAvaliacao: e.target.value.split(',').map((s:string) => s.trim())}})}
-                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-white text-[11px] outline-none"
+                        className="w-full bg-industrial-900 border border-primary/30 rounded p-1.5 text-on-surface text-[11px] outline-none"
                       />
                     </div>
                   </div>
@@ -600,7 +600,7 @@ export function Classes() {
           )}
 
           <div className="mt-8 flex justify-end gap-4">
-            <button onClick={() => { setTempPlanData(null); setShowCreateArea(false); }} className="px-4 py-2 text-slate-400 hover:text-white transition-colors">Cancelar</button>
+            <button onClick={() => { setTempPlanData(null); setShowCreateArea(false); }} className="px-4 py-2 text-slate-400 hover:text-on-surface transition-colors">Cancelar</button>
             <button onClick={handleCalculateAndSave} className="bg-accent hover:bg-emerald-600 text-white px-6 py-2 rounded font-medium flex items-center gap-2 shadow-lg shadow-emerald-500/20">
               <Play size={18} />
               Rodar Motor Logístico e Salvar
@@ -657,6 +657,7 @@ export function Classes() {
                               onClick={async () => {
                                 const nextAuth = !p.editAuthorized;
                                 try {
+                                  if (!isFirestoreReady() || !db) return;
                                   await updateDoc(doc(db, 'teaching_plans', p.id!), {
                                     editAuthorized: nextAuth,
                                   });

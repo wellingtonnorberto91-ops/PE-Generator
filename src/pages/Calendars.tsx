@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { AppIcon } from '../components/ui/AppIcon';
+import { useState, useEffect, useCallback } from 'react';
 import { Dropzone } from '../components/ui/Dropzone';
 import { extractDataFromFile } from '../features/ai-core/gemini';
 import { 
@@ -11,8 +12,10 @@ import {
   Info, 
   AlertCircle
 } from 'lucide-react';
-import { db } from '../firebase/config';
-import { collection, addDoc, getDocs, deleteDoc, doc, query, orderBy } from 'firebase/firestore';
+import { db, isFirestoreReady } from '../firebase/config';
+import { collection, addDoc, deleteDoc, doc, orderBy } from 'firebase/firestore';
+import { useAuthAccess } from '../hooks/useAdmin';
+import { fetchScopedDocs, withOwnerMetadata } from '../services/firestoreAccess';
 import { 
   format, 
   startOfMonth, 
@@ -32,19 +35,10 @@ import {
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
-interface Holiday {
-  id?: string;
-  date: string;
-  description: string;
-}
-
-interface Note {
-  id?: string;
-  date: string;
-  description: string;
-}
+import type { Holiday, CalendarNote as Note } from '../types';
 
 export function Calendars() {
+  const access = useAuthAccess();
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(false);
@@ -61,35 +55,45 @@ export function Calendars() {
   const [modalDesc, setModalDesc] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    if (access.loading) return;
     try {
-      // 1. Fetch holidays (dates that skip classes)
-      const holidaysQuery = query(collection(db, 'calendars'), orderBy('date', 'asc'));
-      const holidaysSnapshot = await getDocs(holidaysQuery);
-      const holidaysData: Holiday[] = [];
-      holidaysSnapshot.forEach((doc) => {
-        holidaysData.push({ id: doc.id, ...doc.data() } as Holiday);
-      });
+      const [holidaysData, notesData] = await Promise.all([
+        fetchScopedDocs<Omit<Holiday, 'id'>>('calendars', access, [orderBy('date', 'asc')]),
+        fetchScopedDocs<Omit<Note, 'id'>>('calendar_notes', access, [orderBy('date', 'asc')]),
+      ]);
       setHolidays(holidaysData);
-
-      // 2. Fetch notes (observations on normal days)
-      const notesQuery = query(collection(db, 'calendar_notes'), orderBy('date', 'asc'));
-      const notesSnapshot = await getDocs(notesQuery);
-      const notesData: Note[] = [];
-      notesSnapshot.forEach((doc) => {
-        notesData.push({ id: doc.id, ...doc.data() } as Note);
-      });
       setNotes(notesData);
     } catch (error) {
       console.error("Erro ao buscar dados do calendário", error);
     } finally {
       setFetching(false);
     }
-  };
+  }, [access]);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (access.loading) return;
+    let active = true;
+    const load = async () => {
+      try {
+        const [holidaysData, notesData] = await Promise.all([
+          fetchScopedDocs<Omit<Holiday, 'id'>>('calendars', access, [orderBy('date', 'asc')]),
+          fetchScopedDocs<Omit<Note, 'id'>>('calendar_notes', access, [orderBy('date', 'asc')]),
+        ]);
+        if (!active) return;
+        setHolidays(holidaysData);
+        setNotes(notesData);
+      } catch (error) {
+        console.error("Erro ao buscar dados do calendário", error);
+      } finally {
+        if (active) setFetching(false);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [access]);
 
   const handleFileUpload = async (files: File[]) => {
     const file = files[0];
@@ -100,12 +104,15 @@ export function Calendars() {
       const data = await extractDataFromFile(file, 'CALENDAR');
       if (data && data.holidays && Array.isArray(data.holidays)) {
         const newHolidays = data.holidays.filter((h) => h.date && h.description);
-        
+        if (!isFirestoreReady() || !db) {
+          alert('Modo local sem Firebase configurado: configure o .env para salvar feriados.');
+          return;
+        }
         for (const holiday of newHolidays) {
-          await addDoc(collection(db, 'calendars'), {
-            date: holiday.date,
-            description: holiday.description
-          });
+          await addDoc(
+            collection(db, 'calendars'),
+            withOwnerMetadata({ date: holiday.date, description: holiday.description }, access)
+          );
         }
         await fetchData();
         alert(`${newHolidays.length} feriados importados com sucesso!`);
@@ -145,6 +152,10 @@ export function Calendars() {
 
   const handleSave = async () => {
     if (!selectedDayStr) return;
+    if (!isFirestoreReady() || !db) {
+      alert('Modo local sem Firebase configurado.');
+      return;
+    }
     setSaving(true);
     try {
       const existingHoliday = holidays.find(h => h.date === selectedDayStr);
@@ -165,10 +176,10 @@ export function Calendars() {
           if (existingNote?.id) {
             await deleteDoc(doc(db, 'calendar_notes', existingNote.id));
           }
-          await addDoc(collection(db, 'calendar_notes'), {
-            date: selectedDayStr,
-            description: modalDesc.trim()
-          });
+          await addDoc(
+            collection(db, 'calendar_notes'),
+            withOwnerMetadata({ date: selectedDayStr, description: modalDesc.trim() }, access)
+          );
         } else {
           if (existingNote?.id) {
             await deleteDoc(doc(db, 'calendar_notes', existingNote.id));
@@ -176,10 +187,10 @@ export function Calendars() {
           if (existingHoliday?.id) {
             await deleteDoc(doc(db, 'calendars', existingHoliday.id));
           }
-          await addDoc(collection(db, 'calendars'), {
-            date: selectedDayStr,
-            description: modalDesc.trim()
-          });
+          await addDoc(
+            collection(db, 'calendars'),
+            withOwnerMetadata({ date: selectedDayStr, description: modalDesc.trim() }, access)
+          );
         }
       }
       await fetchData();
@@ -194,6 +205,7 @@ export function Calendars() {
 
   const handleDeleteModal = async () => {
     if (!selectedDayStr) return;
+    if (!isFirestoreReady() || !db) return;
     const existingHoliday = holidays.find(h => h.date === selectedDayStr);
     const existingNote = notes.find(n => n.date === selectedDayStr);
     
@@ -257,7 +269,7 @@ export function Calendars() {
 
     return (
       <div className="grid grid-cols-7 gap-1">
-        {days.map((day) => {
+        {days.map((day: Date) => {
           const dayStr = format(day, 'yyyy-MM-dd');
           const isCurrentMonth = getMonth(day) === getMonth(date);
           const dayHoliday = holidays.find(h => h.date === dayStr);
@@ -268,7 +280,7 @@ export function Calendars() {
           if (!isCurrentMonth) {
             cellStyle = 'text-slate-650 opacity-25 hover:bg-transparent cursor-default pointer-events-none';
           } else if (dayHoliday) {
-            cellStyle = 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/35 font-bold';
+            cellStyle = 'bg-amber-500/10 hover:bg-amber-500/20 text-tertiary border-amber-500/35 font-bold';
           } else if (dayNote) {
             cellStyle = 'bg-accent/10 hover:bg-accent/20 text-accent border-accent/30 font-bold';
           } else if (isDayToday) {
@@ -291,7 +303,7 @@ export function Calendars() {
               </div>
               <div className="space-y-1 mt-1 overflow-hidden select-none">
                 {isCurrentMonth && dayHoliday && (
-                  <div className="text-[9px] bg-amber-500/20 text-amber-300 px-1 py-0.5 rounded truncate leading-tight" title={dayHoliday.description}>
+                  <div className="text-[9px] bg-amber-500/20 text-tertiary px-1 py-0.5 rounded truncate leading-tight" title={dayHoliday.description}>
                     Feriado: {dayHoliday.description}
                   </div>
                 )}
@@ -330,7 +342,7 @@ export function Calendars() {
         <div className="flex flex-col gap-space-xs">
           <div className="flex items-center gap-space-sm">
             <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
-              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              <AppIcon name="verified" className="text-[0.875rem]" />
               Calendário Letivo Institucional
             </span>
             <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
@@ -372,24 +384,24 @@ export function Calendars() {
           <div className="flex items-center gap-2">
             <button
               onClick={handlePrev}
-              className="p-2 bg-industrial-900 border border-industrial-700 hover:border-industrial-500 rounded-lg text-slate-300 hover:text-white transition-all cursor-pointer"
+              className="p-2 bg-industrial-900 border border-industrial-700 hover:border-industrial-500 rounded-lg text-on-surface-variant hover:text-on-surface transition-all cursor-pointer"
             >
               <ChevronLeft size={16} />
             </button>
             <button
               onClick={handleToday}
-              className="px-3 py-2 bg-industrial-900 border border-industrial-700 hover:border-industrial-500 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all cursor-pointer uppercase"
+              className="px-3 py-2 bg-industrial-900 border border-industrial-700 hover:border-industrial-500 rounded-lg text-xs font-bold text-on-surface-variant hover:text-on-surface transition-all cursor-pointer uppercase"
             >
               Hoje
             </button>
             <button
               onClick={handleNext}
-              className="p-2 bg-industrial-900 border border-industrial-700 hover:border-industrial-500 rounded-lg text-slate-300 hover:text-white transition-all cursor-pointer"
+              className="p-2 bg-industrial-900 border border-industrial-700 hover:border-industrial-500 rounded-lg text-on-surface-variant hover:text-on-surface transition-all cursor-pointer"
             >
               <ChevronRight size={16} />
             </button>
 
-            <h2 className="text-sm font-bold text-white uppercase tracking-wider ml-2 capitalize">
+            <h2 className="text-sm font-bold text-on-surface uppercase tracking-wider ml-2 capitalize">
               {getHeaderPeriodText()}
             </h2>
           </div>
@@ -401,8 +413,8 @@ export function Calendars() {
                 onClick={() => handleSelectSemester(1)}
                 className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer ${
                   getMonth(currentDate) < 6 
-                    ? 'bg-industrial-700 text-white shadow-sm' 
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-industrial-700 text-on-surface shadow-sm' 
+                    : 'text-slate-400 hover:text-on-surface'
                 }`}
               >
                 1º Semestre
@@ -411,8 +423,8 @@ export function Calendars() {
                 onClick={() => handleSelectSemester(2)}
                 className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer ${
                   getMonth(currentDate) >= 6 
-                    ? 'bg-industrial-700 text-white shadow-sm' 
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-industrial-700 text-on-surface shadow-sm' 
+                    : 'text-slate-400 hover:text-on-surface'
                 }`}
               >
                 2º Semestre
@@ -452,7 +464,7 @@ export function Calendars() {
                 {eachDayOfInterval({
                   start: startOfWeek(currentDate, { weekStartsOn: 0 }),
                   end: endOfWeek(currentDate, { weekStartsOn: 0 })
-                }).map((day) => {
+                }).map((day: Date) => {
                   const dayStr = format(day, 'yyyy-MM-dd');
                   const isDayToday = isToday(day);
                   const dayHoliday = holidays.find(h => h.date === dayStr);
@@ -471,14 +483,14 @@ export function Calendars() {
                           <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                             {format(day, 'eee', { locale: ptBR })}
                           </span>
-                          <span className={`text-sm font-bold font-mono ${isDayToday ? 'text-primary' : 'text-white'}`}>
+                          <span className={`text-sm font-bold font-mono ${isDayToday ? 'text-primary' : 'text-on-surface'}`}>
                             {format(day, 'dd')}
                           </span>
                         </div>
 
                         <div className="space-y-1.5 overflow-hidden">
                           {dayHoliday && (
-                            <div className="text-[10px] font-medium px-2 py-1 rounded bg-amber-500/10 text-amber-300 border border-amber-500/25 leading-normal line-clamp-3">
+                            <div className="text-[10px] font-medium px-2 py-1 rounded bg-amber-500/10 text-tertiary border border-amber-500/25 leading-normal line-clamp-3">
                               Feriado: {dayHoliday.description}
                             </div>
                           )}
@@ -515,14 +527,14 @@ export function Calendars() {
 
                   return (
                     <div key={mDate.toString()} className="bg-industrial-900/30 border border-industrial-700/80 rounded-xl p-4 shadow-sm space-y-3">
-                      <h3 className="text-xs font-bold text-white uppercase tracking-wider text-center capitalize pb-2 border-b border-industrial-800">
+                      <h3 className="text-xs font-bold text-on-surface uppercase tracking-wider text-center capitalize pb-2 border-b border-industrial-800">
                         {format(mDate, 'MMMM yyyy', { locale: ptBR })}
                       </h3>
                       <div className="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-slate-500 uppercase tracking-widest">
                         <span>D</span><span>S</span><span>T</span><span>Q</span><span>Q</span><span>S</span><span>S</span>
                       </div>
                       <div className="grid grid-cols-7 gap-1">
-                        {mDays.map((day) => {
+                        {mDays.map((day: Date) => {
                           const dayStr = format(day, 'yyyy-MM-dd');
                           const isCurrentMonth = getMonth(day) === getMonth(mDate);
                           const dayHoliday = holidays.find(h => h.date === dayStr);
@@ -533,7 +545,7 @@ export function Calendars() {
                           if (!isCurrentMonth) {
                             dayBg = 'opacity-20 pointer-events-none text-slate-700';
                           } else if (dayHoliday) {
-                            dayBg = 'bg-amber-500/10 text-amber-300 border border-amber-500/25 font-bold';
+                            dayBg = 'bg-amber-500/10 text-tertiary border border-amber-500/25 font-bold';
                           } else if (dayNote) {
                             dayBg = 'bg-accent/10 text-accent border border-accent/20 font-bold';
                           } else if (isDayToday) {
@@ -577,7 +589,7 @@ export function Calendars() {
               <span>Hoje (Dia Atual)</span>
             </div>
             <div className="ml-auto font-mono text-[9px] text-slate-500">
-              * Clique em qualquer data útil para cadastrar observações ou recesses.
+              * Clique em qualquer data útil para cadastrar observações ou recessos.
             </div>
           </div>
         )}
@@ -589,7 +601,7 @@ export function Calendars() {
           <Sparkles size={12} /> SENTRY AI
         </div>
         
-        <h2 className="text-base font-bold text-white mb-4 flex items-center gap-2 uppercase tracking-wider">
+        <h2 className="text-base font-bold text-on-surface mb-4 flex items-center gap-2 uppercase tracking-wider">
           <CalendarIcon size={18} className="text-primary" />
           Importação Inteligente de Calendário
         </h2>
@@ -597,7 +609,7 @@ export function Calendars() {
         {loading ? (
           <div className="h-44 border border-dashed border-primary/50 bg-primary/5 rounded-xl flex flex-col items-center justify-center p-6 space-y-3 animate-pulse">
             <Loader2 className="w-10 h-10 text-primary animate-spin" />
-            <p className="text-slate-200 text-xs font-bold">O Sentry AI está analisando o calendário escolar...</p>
+            <p className="text-on-surface text-xs font-bold">O Sentry AI está analisando o calendário escolar...</p>
             <p className="text-[10px] text-slate-500 text-center">Extraindo datas comemorativas, recessos e feriados. Aguarde.</p>
           </div>
         ) : (
@@ -619,7 +631,7 @@ export function Calendars() {
           <div className="bg-industrial-800 border border-industrial-700 rounded-xl max-w-md w-full p-6 shadow-2xl relative animate-in zoom-in-95 duration-200 space-y-4">
             <div className="flex justify-between items-start">
               <div>
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                <h3 className="text-sm font-bold text-on-surface uppercase tracking-wider">
                   Detalhes do Dia
                 </h3>
                 <p className="text-xs text-primary font-mono mt-1">
@@ -628,7 +640,7 @@ export function Calendars() {
               </div>
               <button 
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-white transition-colors p-1 text-sm font-bold"
+                className="text-slate-400 hover:text-on-surface transition-colors p-1 text-sm font-bold"
               >
                 ✕
               </button>
@@ -644,7 +656,7 @@ export function Calendars() {
                     className={`py-2 px-3 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
                       modalType === 'note'
                         ? 'bg-accent/10 border-accent text-accent'
-                        : 'bg-industrial-900 border-industrial-700 text-slate-400 hover:text-white'
+                        : 'bg-industrial-900 border-industrial-700 text-slate-400 hover:text-on-surface'
                     }`}
                   >
                     Observação (Dia Letivo)
@@ -653,8 +665,8 @@ export function Calendars() {
                     onClick={() => setModalType('holiday')}
                     className={`py-2 px-3 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
                       modalType === 'holiday'
-                        ? 'bg-amber-500/10 border-amber-500/50 text-amber-300'
-                        : 'bg-industrial-900 border-industrial-700 text-slate-400 hover:text-white'
+                        ? 'bg-amber-500/10 border-amber-500/50 text-tertiary'
+                        : 'bg-industrial-900 border-industrial-700 text-slate-400 hover:text-on-surface'
                     }`}
                   >
                     Feriado / Recesso
@@ -669,7 +681,7 @@ export function Calendars() {
                   value={modalDesc}
                   onChange={(e) => setModalDesc(e.target.value)}
                   placeholder={modalType === 'note' ? 'Ex: Feira de Ciências, Conselho de Classe, Reunião de Pais...' : 'Ex: Recesso Escolar, Feriado Estadual...'}
-                  className="w-full bg-industrial-900 border border-industrial-700 text-white rounded-lg p-3 text-xs outline-none focus:border-primary transition-all resize-none h-24"
+                  className="w-full bg-industrial-900 border border-industrial-700 text-on-surface rounded-lg p-3 text-xs outline-none focus:border-primary transition-all resize-none h-24"
                 />
               </div>
 
@@ -684,7 +696,7 @@ export function Calendars() {
                   </>
                 ) : (
                   <>
-                    <AlertCircle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+                    <AlertCircle size={16} className="text-tertiary shrink-0 mt-0.5" />
                     <p className="text-slate-400">
                       Este <strong className="text-slate-350">Feriado/Recesso</strong> é não letivo. O motor de cronogramas pulará esta data ao planejar as aulas das turmas.
                     </p>
@@ -698,14 +710,14 @@ export function Calendars() {
                 <button
                   onClick={handleDeleteModal}
                   disabled={saving}
-                  className="px-4 py-2 bg-red-650/10 hover:bg-red-600/20 border border-red-500/35 text-red-400 rounded-lg text-xs font-bold cursor-pointer transition-all mr-auto"
+                  className="px-4 py-2 bg-red-650/10 hover:bg-red-600/20 border border-red-500/35 text-primary rounded-lg text-xs font-bold cursor-pointer transition-all mr-auto"
                 >
                   Excluir
                 </button>
               )}
               <button
                 onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 bg-industrial-900 border border-industrial-700 hover:border-industrial-600 text-slate-300 rounded-lg text-xs font-bold cursor-pointer transition-all"
+                className="px-4 py-2 bg-industrial-900 border border-industrial-700 hover:border-industrial-600 text-on-surface-variant rounded-lg text-xs font-bold cursor-pointer transition-all"
               >
                 Cancelar
               </button>

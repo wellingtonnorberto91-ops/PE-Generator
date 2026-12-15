@@ -1,11 +1,24 @@
-import { GoogleGenAI } from '@google/genai';
-import ExcelJS from 'exceljs';
-import JSZip from 'jszip';
-import { db } from '../../firebase/config';
-import { doc, getDoc, setDoc, onSnapshot, collection, getDocs } from 'firebase/firestore';
+import { auth, db, hasValidConfig, isFirestoreReady, isSuperAdminEmail } from '../../firebase/config';
+import { doc, getDoc, setDoc, onSnapshot, collection, getDocs, query, where } from 'firebase/firestore';
 
-// Initialize the Gemini API using the official SDK
-const ai = new GoogleGenAI({ apiKey: import.meta.env.VITE_GEMINI_API_KEY || '' });
+async function getFirebaseBearerToken(): Promise<string | null> {
+  if (!hasValidConfig || !auth?.currentUser || typeof auth.currentUser.getIdToken !== 'function') {
+    return null;
+  }
+  try {
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
+function canUseRemoteAIProxy(): boolean {
+  return Boolean(
+    hasValidConfig &&
+      auth?.currentUser &&
+      typeof auth.currentUser.getIdToken === 'function'
+  );
+}
 
 // ─── SENTRY AI EVERGREEN ENGINE (AUTO-UPDATE, DISCOVERY & GOVERNANCE) ─────────
 
@@ -28,20 +41,123 @@ export interface AISystemSettings {
   updatedBy?: string;
 }
 
+export type AIModelProfile = 'default' | 'reasoning';
+
+export const DEFAULT_PRIMARY_MODEL = 'gemini-4-hydrogen';
+
 export const DEFAULT_MSEP_DIRECTIVE =
   'Aplique rigorosamente a Metodologia SENAI de Educação Profissional (MSEP 2026), priorizando Situações de Aprendizagem contextualizadas na indústria 4.0, verbos de ação observáveis na 3ª pessoa do singular para critérios de avaliação (Críticos e Desejáveis) e rubricas objetivas de proficiência.';
 
 export const DEFAULT_FALLBACK_CHAIN = [
-  'gemini-2.5-flash',
-  'gemini-flash-latest',
-  'gemini-2.5-pro',
-  'gemini-2.0-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-4-neon',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
 ];
 
-const AI_CACHE_KEY = 'sentry_ai_evergreen_cache_v1';
+export const REASONING_MODEL_CHAIN = [
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-3.1-pro-preview',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+];
+
+const AI_CACHE_KEY = 'sentry_ai_evergreen_cache_v2';
 const AI_CACHE_TTL_MS = 1000 * 60 * 60 * 4; // 4 hours
 
-let runtimeActiveModel: string = DEFAULT_FALLBACK_CHAIN[0];
+const LEGACY_GENERATION_REGEX = /^gemini-(?:1(?:\.\d+)?|2(?:\.\d+)?)(?:-|$)/i;
+const LEGACY_ALIAS_REGEX = /^gemini-(?:flash|pro)-latest$/i;
+const DEPRECATED_DESCRIPTION_REGEX = /\b(?:deprecated|discontinued|sunset|legacy)\b/i;
+
+const INCOMPATIBLE_MODEL_FRAGMENTS = [
+  'embedding',
+  'imagen',
+  'veo',
+  'aqa',
+  'tts',
+  'audio',
+  'live',
+  'transcribe',
+  'image',
+  'robotics',
+  'computer-use',
+];
+
+const DEFAULT_PROFILE_PRIORITY: Record<string, number> = {
+  'gemini-4-hydrogen': 4950,
+  'gemini-3.8-flash': 4850,
+  'gemini-4-neon': 4750,
+  'gemini-3.6-flash': 4650,
+  'gemini-3.5-flash-lite': 4550,
+  'gemini-4-carbon': 4450,
+  'gemini-3.1-pro-preview': 4350,
+};
+
+const REASONING_PROFILE_PRIORITY: Record<string, number> = {
+  'gemini-4-neon': 4950,
+  'gemini-4-carbon': 4850,
+  'gemini-3.1-pro-preview': 4750,
+  'gemini-4-hydrogen': 4650,
+  'gemini-3.8-flash': 4550,
+  'gemini-3.6-flash': 4450,
+  'gemini-3.5-flash-lite': 4350,
+};
+
+export function isLegacyGeminiModelId(id?: string | null, description = ''): boolean {
+  if (!id) return true;
+  const clean = id.replace(/^models\//, '').trim().toLowerCase();
+  if (!clean) return true;
+  if (LEGACY_GENERATION_REGEX.test(clean) || LEGACY_ALIAS_REGEX.test(clean)) {
+    return true;
+  }
+  if (description && DEPRECATED_DESCRIPTION_REGEX.test(description)) {
+    return true;
+  }
+  return false;
+}
+
+export function migrateLegacyAISettings(
+  raw: Partial<AISystemSettings>,
+  latestModel = DEFAULT_PRIMARY_MODEL
+): { settings: AISystemSettings; migrated: boolean } {
+  const safeLatest = isLegacyGeminiModelId(latestModel) ? DEFAULT_PRIMARY_MODEL : latestModel;
+  let migrated = false;
+
+  const rawPreferred = raw.preferredModel;
+  const preferredModel = isLegacyGeminiModelId(rawPreferred)
+    ? ((migrated = Boolean(rawPreferred)), safeLatest)
+    : (rawPreferred as string);
+
+  const rawActive = raw.activeModel;
+  const activeModel = isLegacyGeminiModelId(rawActive)
+    ? ((migrated = migrated || Boolean(rawActive)), safeLatest)
+    : (rawActive as string);
+
+  const rawDiscovered = Array.isArray(raw.discoveredModels) ? raw.discoveredModels : [];
+  const cleanDiscovered = rawDiscovered.filter((id) => !isLegacyGeminiModelId(id));
+  if (rawDiscovered.length > 0 && cleanDiscovered.length !== rawDiscovered.length) {
+    migrated = true;
+  }
+
+  return {
+    migrated,
+    settings: {
+      selectionMode: raw.selectionMode === 'manual' ? 'manual' : 'auto_latest',
+      preferredModel,
+      customMsepDirective: raw.customMsepDirective || DEFAULT_MSEP_DIRECTIVE,
+      injectLiveContext: raw.injectLiveContext ?? true,
+      discoveredModels: cleanDiscovered.length > 0 ? cleanDiscovered : [...DEFAULT_FALLBACK_CHAIN],
+      activeModel,
+      lastVerifiedAt: raw.lastVerifiedAt,
+      lastLatencyMs: raw.lastLatencyMs,
+      updatedBy: raw.updatedBy,
+    },
+  };
+}
+
+let runtimeActiveModel: string = DEFAULT_PRIMARY_MODEL;
 let cachedSettings: AISystemSettings | null = null;
 let cachedDiscoveredModels: DiscoveredGeminiModel[] | null = null;
 let lastDiscoveryTimestamp = 0;
@@ -63,28 +179,40 @@ export function subscribeToActiveModel(callback: (model: string) => void): () =>
   callback(runtimeActiveModel);
 
   let unsubFirestore: (() => void) | null = null;
-  try {
-    unsubFirestore = onSnapshot(
-      doc(db, 'system_config', 'ai_settings'),
-      snap => {
-        if (snap.exists()) {
-          const data = snap.data() as AISystemSettings;
-          cachedSettings = data;
-          const target =
-            data.selectionMode === 'manual' && data.preferredModel
-              ? data.preferredModel
-              : data.activeModel || data.preferredModel || runtimeActiveModel;
-          if (target && target !== runtimeActiveModel) {
-            notifyModelChange(target);
+  if (isFirestoreReady() && db) {
+    try {
+      unsubFirestore = onSnapshot(
+        doc(db, 'system_config', 'ai_settings'),
+        snap => {
+          if (snap.exists()) {
+            const raw = snap.data() as Partial<AISystemSettings>;
+            const latestCandidate = cachedDiscoveredModels?.[0]?.id || DEFAULT_PRIMARY_MODEL;
+            const { settings: migratedSettings, migrated } = migrateLegacyAISettings(
+              raw,
+              latestCandidate
+            );
+            cachedSettings = migratedSettings;
+            const target =
+              migratedSettings.selectionMode === 'manual' && migratedSettings.preferredModel
+                ? migratedSettings.preferredModel
+                : migratedSettings.activeModel || migratedSettings.preferredModel || DEFAULT_PRIMARY_MODEL;
+            if (target && target !== runtimeActiveModel) {
+              notifyModelChange(target);
+            }
+            if (migrated && isSuperAdminEmail(auth?.currentUser?.email) && db) {
+              void setDoc(doc(db, 'system_config', 'ai_settings'), migratedSettings, {
+                merge: true,
+              }).catch(() => {});
+            }
           }
+        },
+        () => {
+          // Ignore snapshot permission error when logged out
         }
-      },
-      () => {
-        // Ignore snapshot permission error when logged out
-      }
-    );
-  } catch {
-    // Offline fallback
+      );
+    } catch {
+      // Offline fallback
+    }
   }
 
   return () => {
@@ -94,72 +222,108 @@ export function subscribeToActiveModel(callback: (model: string) => void): () =>
 }
 
 /**
- * Scores a Gemini model ID so the newest stable generation is ranked first.
+ * Scores a Gemini model ID so the newest active generation (`gemini-4-*` > `gemini-3.8-*` > `gemini-3.6-*` > `gemini-3.5-*`)
+ * is ranked first while legacy/deprecated and incompatible non-text models are rejected.
  */
-function scoreGeminiModelId(id: string): number {
-  const clean = id.replace(/^models\//, '').toLowerCase();
+export function scoreGeminiModelId(
+  id: string,
+  profile: AIModelProfile = 'default',
+  description = ''
+): number {
+  const clean = id.replace(/^models\//, '').trim().toLowerCase();
   if (!clean.startsWith('gemini-')) return -1000;
-  if (
-    clean.includes('embedding') ||
-    clean.includes('imagen') ||
-    clean.includes('veo') ||
-    clean.includes('aqa') ||
-    clean.includes('tts') ||
-    clean.includes('audio') ||
-    clean.includes('live') ||
-    clean.includes('robotics') ||
-    clean.includes('computer-use')
-  ) {
+  if (isLegacyGeminiModelId(clean, description)) return -1000;
+  if (INCOMPATIBLE_MODEL_FRAGMENTS.some((frag) => clean.includes(frag))) {
     return -1000;
   }
 
-  let score = 100;
-  // Extract major.minor version if present (e.g., gemini-3.0, gemini-2.5, gemini-2.0)
-  const verMatch = clean.match(/gemini-(\d+)(?:\.(\d+))?/);
-  if (verMatch) {
-    const major = parseInt(verMatch[1], 10);
-    const minor = verMatch[2] ? parseInt(verMatch[2], 10) : 0;
-    score += major * 100 + minor * 10;
-  } else if (clean.includes('latest')) {
-    score += 245;
+  const priorityMap =
+    profile === 'reasoning' ? REASONING_PROFILE_PRIORITY : DEFAULT_PROFILE_PRIORITY;
+  if (clean in priorityMap) {
+    return priorityMap[clean];
   }
 
-  // Prefer flash for low-latency interactive pedagogical generation, pro second
-  if (clean.includes('flash') && !clean.includes('lite') && !clean.includes('8b')) {
-    score += 15;
-  } else if (clean.includes('pro')) {
-    score += 10;
+  const verMatch = clean.match(/^gemini-(\d+)(?:\.(\d+))?/);
+  if (!verMatch) return -1000;
+
+  const major = parseInt(verMatch[1], 10);
+  const minor = verMatch[2] ? parseInt(verMatch[2], 10) : 0;
+  if (major < 3) return -1000;
+
+  let score = major * 1000 + minor * 100;
+
+  if (profile === 'reasoning') {
+    if (clean.includes('neon') || clean.includes('carbon') || clean.includes('pro')) score += 60;
+    else if (clean.includes('hydrogen') || clean.includes('flash')) score += 35;
+  } else {
+    if (clean.includes('hydrogen')) score += 70;
+    else if (clean.includes('flash') && !clean.includes('lite')) score += 55;
+    else if (clean.includes('lite')) score += 40;
+    else if (clean.includes('neon') || clean.includes('carbon') || clean.includes('pro')) score += 30;
   }
 
-  // Prefer stable releases over previews/experimental unless it's a newer major generation
   if (clean.includes('exp') || clean.includes('preview')) {
-    score -= 8;
+    score -= 10;
   }
 
   return score;
 }
 
+export function filterAndRankGeminiModels(
+  models: DiscoveredGeminiModel[],
+  profile: AIModelProfile = 'default'
+): DiscoveredGeminiModel[] {
+  return models
+    .filter((m) => m?.id && scoreGeminiModelId(m.id, profile, m.description || '') > 0)
+    .map((m) => ({
+      id: String(m.id).replace(/^models\//, ''),
+      displayName: String(m.displayName || m.id),
+      version: String(m.version || 'evergreen'),
+      description: String(m.description || ''),
+      _score: scoreGeminiModelId(String(m.id), profile, m.description || ''),
+    }))
+    .sort((a, b) => b._score - a._score)
+    .map(({ _score: _unused, ...rest }) => {
+      void _unused;
+      return rest;
+    });
+}
+
 /**
- * Dynamically queries Google's official Models API (v1beta/models) to discover
- * the latest available Gemini models for the current API key.
+ * Dynamically queries the protected backend proxy (`/api/ai/models`) to discover
+ * the latest available Gemini models without exposing any API key client-side.
  */
-export async function discoverAvailableGeminiModels(forceRefresh = false): Promise<DiscoveredGeminiModel[]> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+export async function discoverAvailableGeminiModels(
+  forceRefresh = false,
+  profile: AIModelProfile = 'default'
+): Promise<DiscoveredGeminiModel[]> {
   const now = Date.now();
 
-  if (!forceRefresh && cachedDiscoveredModels && now - lastDiscoveryTimestamp < AI_CACHE_TTL_MS) {
+  if (
+    !forceRefresh &&
+    profile === 'default' &&
+    cachedDiscoveredModels &&
+    now - lastDiscoveryTimestamp < AI_CACHE_TTL_MS
+  ) {
     return cachedDiscoveredModels;
   }
 
-  if (!forceRefresh) {
+  if (!forceRefresh && profile === 'default') {
     try {
       const rawCache = localStorage.getItem(AI_CACHE_KEY);
       if (rawCache) {
         const parsed = JSON.parse(rawCache);
-        if (parsed?.timestamp && now - parsed.timestamp < AI_CACHE_TTL_MS && Array.isArray(parsed.models)) {
-          cachedDiscoveredModels = parsed.models;
-          lastDiscoveryTimestamp = parsed.timestamp;
-          return parsed.models;
+        if (
+          parsed?.timestamp &&
+          now - parsed.timestamp < AI_CACHE_TTL_MS &&
+          Array.isArray(parsed.models)
+        ) {
+          const filteredCache = filterAndRankGeminiModels(parsed.models, profile);
+          if (filteredCache.length > 0) {
+            cachedDiscoveredModels = filteredCache;
+            lastDiscoveryTimestamp = parsed.timestamp;
+            return filteredCache;
+          }
         }
       }
     } catch {
@@ -167,67 +331,55 @@ export async function discoverAvailableGeminiModels(forceRefresh = false): Promi
     }
   }
 
-  const defaultCatalog: DiscoveredGeminiModel[] = DEFAULT_FALLBACK_CHAIN.map(id => ({
+  const baseChain = profile === 'reasoning' ? REASONING_MODEL_CHAIN : DEFAULT_FALLBACK_CHAIN;
+  const defaultCatalog: DiscoveredGeminiModel[] = baseChain.map((id) => ({
     id,
     displayName: id.toUpperCase(),
     version: 'Evergreen',
-    description: 'Modelo oficial Google Gemini com suporte multimodal e JSON estruturado.',
+    description: 'Modelo oficial Google Gemini de última geração com suporte multimodal e JSON estruturado.',
   }));
 
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
-    cachedDiscoveredModels = defaultCatalog;
+  const token = await getFirebaseBearerToken();
+  if (!token) {
+    if (profile === 'default') cachedDiscoveredModels = defaultCatalog;
     return defaultCatalog;
   }
 
   try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
-    );
+    const querySuffix = profile === 'reasoning' ? '?profile=reasoning' : '';
+    const response = await fetch(`/api/ai/models${querySuffix}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
     if (!response.ok) {
-      cachedDiscoveredModels = defaultCatalog;
+      if (profile === 'default') cachedDiscoveredModels = defaultCatalog;
       return defaultCatalog;
     }
 
     const data = await response.json();
-    const rawModels: any[] = Array.isArray(data?.models) ? data.models : [];
-
-    const compatible = rawModels
-      .filter(m => {
-        const methods: string[] = Array.isArray(m.supportedGenerationMethods)
-          ? m.supportedGenerationMethods
-          : [];
-        const id = String(m.name || '').replace(/^models\//, '');
-        return methods.includes('generateContent') && scoreGeminiModelId(id) > 0;
-      })
-      .map(m => {
-        const id = String(m.name || '').replace(/^models\//, '');
-        return {
-          id,
-          displayName: String(m.displayName || id),
-          version: String(m.version || 'latest'),
-          description: String(m.description || ''),
-          _score: scoreGeminiModelId(id),
-        };
-      })
-      .sort((a, b) => b._score - a._score)
-      .map(({ _score, ...rest }) => rest);
+    const rawModels: DiscoveredGeminiModel[] = Array.isArray(data?.models) ? data.models : [];
+    const compatible = filterAndRankGeminiModels(rawModels, profile);
 
     const finalModels = compatible.length > 0 ? compatible : defaultCatalog;
-    cachedDiscoveredModels = finalModels;
-    lastDiscoveryTimestamp = now;
+    if (profile === 'default') {
+      cachedDiscoveredModels = finalModels;
+      lastDiscoveryTimestamp = now;
 
-    try {
-      localStorage.setItem(
-        AI_CACHE_KEY,
-        JSON.stringify({ timestamp: now, models: finalModels })
-      );
-    } catch {
-      // Ignore quota errors
+      try {
+        localStorage.setItem(
+          AI_CACHE_KEY,
+          JSON.stringify({ timestamp: now, models: finalModels })
+        );
+      } catch {
+        // Ignore quota errors
+      }
     }
 
     return finalModels;
   } catch {
-    cachedDiscoveredModels = defaultCatalog;
+    if (profile === 'default') cachedDiscoveredModels = defaultCatalog;
     return defaultCatalog;
   }
 }
@@ -238,27 +390,39 @@ export async function discoverAvailableGeminiModels(forceRefresh = false): Promi
 export async function getAISettings(forceRefresh = false): Promise<AISystemSettings> {
   if (!forceRefresh && cachedSettings) return cachedSettings;
 
+  const latestCandidate = cachedDiscoveredModels?.[0]?.id || DEFAULT_PRIMARY_MODEL;
   const defaults: AISystemSettings = {
     selectionMode: 'auto_latest',
-    preferredModel: DEFAULT_FALLBACK_CHAIN[0],
+    preferredModel: latestCandidate,
     customMsepDirective: DEFAULT_MSEP_DIRECTIVE,
     injectLiveContext: true,
-    discoveredModels: DEFAULT_FALLBACK_CHAIN,
-    activeModel: runtimeActiveModel,
+    discoveredModels: [...DEFAULT_FALLBACK_CHAIN],
+    activeModel: isLegacyGeminiModelId(runtimeActiveModel) ? latestCandidate : runtimeActiveModel,
   };
 
-  try {
-    const snap = await getDoc(doc(db, 'system_config', 'ai_settings'));
-    if (snap.exists()) {
-      const data = snap.data() as Partial<AISystemSettings>;
-      cachedSettings = {
-        ...defaults,
-        ...data,
-      };
-      return cachedSettings;
+  if (isFirestoreReady() && db) {
+    try {
+      const snap = await getDoc(doc(db, 'system_config', 'ai_settings'));
+      if (snap.exists()) {
+        const raw = snap.data() as Partial<AISystemSettings>;
+        const { settings: migratedSettings, migrated } = migrateLegacyAISettings(
+          raw,
+          latestCandidate
+        );
+        cachedSettings = migratedSettings;
+        if (migratedSettings.activeModel && migratedSettings.activeModel !== runtimeActiveModel) {
+          notifyModelChange(migratedSettings.activeModel);
+        }
+        if (migrated && isSuperAdminEmail(auth?.currentUser?.email)) {
+          void setDoc(doc(db, 'system_config', 'ai_settings'), migratedSettings, {
+            merge: true,
+          }).catch(() => {});
+        }
+        return cachedSettings;
+      }
+    } catch {
+      // Offline or unauthenticated fallback
     }
-  } catch {
-    // Offline or unauthenticated fallback
   }
 
   cachedSettings = defaults;
@@ -276,7 +440,9 @@ export async function saveAISettings(settings: Partial<AISystemSettings>): Promi
     lastVerifiedAt: new Date().toISOString(),
   };
 
-  await setDoc(doc(db, 'system_config', 'ai_settings'), merged, { merge: true });
+  if (isFirestoreReady() && db) {
+    await setDoc(doc(db, 'system_config', 'ai_settings'), merged, { merge: true });
+  }
   cachedSettings = merged;
 
   const targetModel =
@@ -312,18 +478,29 @@ async function buildLivePedagogicalContext(): Promise<string> {
   const formattedDate = today.toLocaleDateString('pt-BR');
 
   let activeCoursesSummary = '';
-  try {
-    const plansSnap = await getDocs(collection(db, 'teaching_plans'));
-    const courseNames: string[] = [];
-    plansSnap.forEach(d => {
-      const name = d.data()?.name;
-      if (name && courseNames.length < 8) courseNames.push(name);
-    });
-    if (courseNames.length > 0) {
-      activeCoursesSummary = `Turmas/Cursos Ativos na Unidade: ${courseNames.join(', ')}.`;
+  if (isFirestoreReady() && db) {
+    try {
+      const currentUser = auth?.currentUser;
+      const isSoleAdmin = isSuperAdminEmail(currentUser?.email);
+      const plansQuery = isSoleAdmin
+        ? query(collection(db, 'teaching_plans'))
+        : currentUser?.uid
+        ? query(collection(db, 'teaching_plans'), where('createdByUid', '==', currentUser.uid))
+        : null;
+      if (plansQuery) {
+        const plansSnap = await getDocs(plansQuery);
+        const courseNames: string[] = [];
+        plansSnap.forEach(d => {
+          const name = d.data()?.name;
+          if (name && courseNames.length < 8) courseNames.push(name);
+        });
+        if (courseNames.length > 0) {
+          activeCoursesSummary = `Turmas/Cursos Ativos na Unidade: ${courseNames.join(', ')}.`;
+        }
+      }
+    } catch {
+      // Ignore if offline
     }
-  } catch {
-    // Ignore if offline
   }
 
   cachedInstitutionalContext = `\n[CONTEXTO INSTITUCIONAL VIVO — SENTRY AI EVERGREEN]:
@@ -339,16 +516,25 @@ ${activeCoursesSummary ? `- ${activeCoursesSummary}` : ''}\n`;
  * Resolves the ordered list of Gemini models to try, putting the latest discovered
  * or Admin-selected model first, followed by the resilient fallback chain.
  */
-export async function resolveOrderedModelChain(): Promise<string[]> {
+export async function resolveOrderedModelChain(
+  profile: AIModelProfile = 'default'
+): Promise<string[]> {
   const [settings, discovered] = await Promise.all([
     getAISettings(),
-    discoverAvailableGeminiModels(),
+    discoverAvailableGeminiModels(false, profile),
   ]);
 
-  const discoveredIds = discovered.map(m => m.id);
+  const discoveredIds = discovered
+    .map((m) => m.id)
+    .filter((id) => !isLegacyGeminiModelId(id));
+  const fallbackPool = profile === 'reasoning' ? REASONING_MODEL_CHAIN : DEFAULT_FALLBACK_CHAIN;
   const chain: string[] = [];
 
-  if (settings.selectionMode === 'manual' && settings.preferredModel) {
+  if (
+    settings.selectionMode === 'manual' &&
+    settings.preferredModel &&
+    !isLegacyGeminiModelId(settings.preferredModel)
+  ) {
     chain.push(settings.preferredModel);
   } else if (discoveredIds.length > 0) {
     chain.push(discoveredIds[0]);
@@ -357,7 +543,7 @@ export async function resolveOrderedModelChain(): Promise<string[]> {
   for (const id of discoveredIds) {
     if (!chain.includes(id)) chain.push(id);
   }
-  for (const fallback of DEFAULT_FALLBACK_CHAIN) {
+  for (const fallback of fallbackPool) {
     if (!chain.includes(fallback)) chain.push(fallback);
   }
 
@@ -367,15 +553,22 @@ export async function resolveOrderedModelChain(): Promise<string[]> {
 /**
  * Executes a Gemini content generation request using the Evergreen model chain.
  * Automatically discovers the latest model, injects live MSEP context, and falls back
- * transparently if a model version is retired or temporarily unavailable.
+ * transparently across the chain if any model returns 404, 429, or is unavailable.
  */
 export async function generateWithEvergreenAI(params: {
-  contents: any;
+  contents: unknown;
   systemInstruction?: string;
   skipLiveContext?: boolean;
+  profile?: AIModelProfile;
 }): Promise<{ text: string; modelUsed: string }> {
+  const token = await getFirebaseBearerToken();
+  if (!token) {
+    throw new Error('Autenticação Firebase obrigatória para acionar a Sentry AI.');
+  }
+
+  const profile = params.profile || 'default';
   const [chain, liveContext] = await Promise.all([
-    resolveOrderedModelChain(),
+    resolveOrderedModelChain(profile),
     params.skipLiveContext ? Promise.resolve('') : buildLivePedagogicalContext(),
   ]);
 
@@ -384,40 +577,59 @@ export async function generateWithEvergreenAI(params: {
     .join('\n\n')
     .trim();
 
-  let lastError: unknown = null;
+  let lastErrorMessage = 'Nenhum modelo Gemini Evergreen disponível respondeu à requisição.';
 
-  for (const candidateModel of chain) {
-    try {
-      const result = await ai.models.generateContent({
-        model: candidateModel,
+  for (let idx = 0; idx < chain.length; idx++) {
+    const remainingChain = chain.slice(idx);
+    const response = await fetch('/api/ai/generate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        models: remainingChain,
         contents: params.contents,
-        ...(effectiveSystemInstruction
-          ? { config: { systemInstruction: effectiveSystemInstruction } }
-          : {}),
-      });
+        systemInstruction: effectiveSystemInstruction || undefined,
+      }),
+    });
 
-      if (candidateModel !== runtimeActiveModel) {
-        notifyModelChange(candidateModel);
+    if (response.ok) {
+      const data = (await response.json()) as { text?: string; modelUsed?: string };
+      const modelUsed = data.modelUsed || remainingChain[0] || DEFAULT_PRIMARY_MODEL;
+
+      if (modelUsed !== runtimeActiveModel) {
+        notifyModelChange(modelUsed);
       }
 
       return {
-        text: result.text || '',
-        modelUsed: candidateModel,
+        text: data.text || '',
+        modelUsed,
       };
-    } catch (err: any) {
-      lastError = err;
-      const msg = String(err?.message || err || '').toLowerCase();
-      // If API key itself is invalid, stop immediately instead of cycling models
-      if (msg.includes('api key not valid') || msg.includes('api_key_invalid')) {
-        throw err;
-      }
-      console.warn(
-        `Sentry AI Evergreen: Modelo "${candidateModel}" indisponível (${msg}). Alternando automaticamente para o próximo modelo da cadeia...`
-      );
     }
+
+    let errorDetail = `HTTP ${response.status}`;
+    try {
+      const errBody = await response.json();
+      if (errBody?.error) errorDetail = String(errBody.error);
+    } catch {
+      // Ignore parse error
+    }
+
+    lastErrorMessage = `Sentry AI Proxy falhou (${errorDetail})`;
+
+    // Retry next model in Evergreen chain on 404 (not found/deprecated) or 429 (quota/rate limit)
+    if (response.status === 404 || response.status === 429) {
+      console.warn(
+        `Sentry AI Evergreen: modelo "${remainingChain[0]}" retornou HTTP ${response.status}. Acionando próximo fallback da cadeia...`
+      );
+      continue;
+    }
+
+    throw new Error(lastErrorMessage);
   }
 
-  throw lastError || new Error('Nenhum modelo Gemini disponível respondeu à requisição.');
+  throw new Error(lastErrorMessage);
 }
 
 /**
@@ -431,9 +643,8 @@ export async function testAndSyncAIEngine(): Promise<{
 }> {
   const start = performance.now();
   const discovered = await discoverAvailableGeminiModels(true);
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
 
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  if (!canUseRemoteAIProxy()) {
     const latencyMs = Math.round(performance.now() - start);
     return {
       activeModel: discovered[0]?.id || DEFAULT_FALLBACK_CHAIN[0],
@@ -443,25 +654,36 @@ export async function testAndSyncAIEngine(): Promise<{
     };
   }
 
-  const probe = await generateWithEvergreenAI({
-    contents: 'Responda apenas com a palavra OK.',
-    skipLiveContext: true,
-  });
+  try {
+    const probe = await generateWithEvergreenAI({
+      contents: 'Responda apenas com a palavra OK.',
+      skipLiveContext: true,
+    });
 
-  const latencyMs = Math.round(performance.now() - start);
-  await saveAISettings({
-    activeModel: probe.modelUsed,
-    discoveredModels: discovered.map(d => d.id),
-    lastLatencyMs: latencyMs,
-    lastVerifiedAt: new Date().toISOString(),
-  });
+    const latencyMs = Math.round(performance.now() - start);
+    await saveAISettings({
+      activeModel: probe.modelUsed,
+      discoveredModels: discovered.map(d => d.id),
+      lastLatencyMs: latencyMs,
+      lastVerifiedAt: new Date().toISOString(),
+    });
 
-  return {
-    activeModel: probe.modelUsed,
-    discoveredModels: discovered,
-    latencyMs,
-    status: 'online',
-  };
+    return {
+      activeModel: probe.modelUsed,
+      discoveredModels: discovered,
+      latencyMs,
+      status: 'online',
+    };
+  } catch (err) {
+    console.warn('Sentry AI Proxy indisponível neste ambiente, operando em modo simulação:', err);
+    const latencyMs = Math.round(performance.now() - start);
+    return {
+      activeModel: discovered[0]?.id || DEFAULT_FALLBACK_CHAIN[0],
+      discoveredModels: discovered,
+      latencyMs,
+      status: 'simulation',
+    };
+  }
 }
 
 /**
@@ -488,6 +710,7 @@ async function fileToGenerativePart(file: File): Promise<{ inlineData: { data: s
  * Extracts text from Excel files using exceljs
  */
 async function extractExcelToCsv(file: File): Promise<string> {
+  const { default: ExcelJS } = await import('exceljs');
   const buffer = await file.arrayBuffer();
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
@@ -674,10 +897,9 @@ export async function extractDataFromFile(file: File, type: 'STUDENTS'): Promise
 export async function extractDataFromFile(file: File, type: 'TEACHING_PLAN'): Promise<ExtractedTeachingPlan>;
 export async function extractDataFromFile(file: File, type: ExtractionType): Promise<ExtractedCalendar | ExtractedStudents | ExtractedTeachingPlan> {
   try {
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-    
+        
     // MOCK MODE: Se o usuário não configurou a chave de API no .env, devolvemos dados falsos
-    if (!apiKey || apiKey === "SuaApiKeyDoGoogleGeminiAqui") {
+    if (!canUseRemoteAIProxy()) {
       console.warn("Sentry AI: Chave API ausente. Usando dados MOCK.");
       await new Promise(resolve => setTimeout(resolve, 2000)); // simular delay
       return getMockData(type);
@@ -707,6 +929,7 @@ export async function extractDataFromFile(file: File, type: ExtractionType): Pro
       // .docx — extract raw XML text from word/document.xml inside ZIP archive
       let textContent = '';
       try {
+        const { default: JSZip } = await import('jszip');
         const zip = await JSZip.loadAsync(await file.arrayBuffer());
         const docXml = zip.file('word/document.xml');
         if (docXml) {
@@ -795,9 +1018,8 @@ export async function organizeKnowledgePrecedence(
   knowledges: string[],
   modules: string[]
 ): Promise<KnowledgePrecedenceResult> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-  
-  if (!apiKey || apiKey === "SuaApiKeyDoGoogleGeminiAqui") {
+    
+  if (!canUseRemoteAIProxy()) {
     console.warn("Sentry AI: Chave API ausente para precedência. Usando simulação.");
     await new Promise(resolve => setTimeout(resolve, 1500));
     return getMockPrecedence(componentName, knowledges, modules);
@@ -1052,9 +1274,8 @@ function getMockTeachingPlan(input: TeachingPlanInput): ModuleTeachingPlan {
 }
 
 export async function generateTeachingPlanAI(input: TeachingPlanInput): Promise<ModuleTeachingPlan> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  
+  if (!canUseRemoteAIProxy()) {
     console.warn('Sentry AI: Chave API ausente. Usando plano de ensino simulado.');
     await new Promise(resolve => setTimeout(resolve, 2500));
     return getMockTeachingPlan(input);
@@ -1114,9 +1335,8 @@ export async function generateCriteriaWithMethodology(
   capabilities: string[],
   existingMethodologyText?: string
 ): Promise<string[]> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  
+  if (!canUseRemoteAIProxy()) {
     console.warn('Sentry AI: Chave API ausente. Usando critérios simulados.');
     await new Promise(resolve => setTimeout(resolve, 1500));
     return capabilities.map(cap => {
@@ -1193,14 +1413,13 @@ export async function generateLearningSituationsAI(
   capabilities: string[],
   knowledge: string[]
 ): Promise<string> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
+  
   const mockFallback = `SITUAÇÃO DE APRENDIZAGEM PRÁTICA:
 Contexto: Uma empresa local do setor industrial precisa de uma solução robusta envolvendo os conceitos de ${moduleName}. Os alunos atuarão como consultores técnicos seniores para diagnosticar e implementar as melhorias necessárias.
 
 Desafio: Desenvolver e documentar um projeto integrador completo focado em ${knowledge.slice(0, 3).join(', ')}, aplicando de forma prática as capacidades essenciais de ${capabilities.slice(0, 2).join(' e ')}.`;
 
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  if (!canUseRemoteAIProxy()) {
     console.warn('Sentry AI: Chave API ausente. Usando situação de aprendizagem simulada.');
     await new Promise(resolve => setTimeout(resolve, 1200));
     return mockFallback;
@@ -1244,8 +1463,7 @@ export async function generateActivitiesAI(
   criteria: string[],
   intention?: 'SA' | 'ESTUDO_CASO' | 'TEORICA'
 ): Promise<ExtractedActivity[]> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-  
+    
   const mockActivities: ExtractedActivity[] = [
     {
       title: intention === 'ESTUDO_CASO' 
@@ -1269,7 +1487,7 @@ export async function generateActivitiesAI(
     }
   ];
 
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  if (!canUseRemoteAIProxy()) {
     await new Promise(resolve => setTimeout(resolve, 1500));
     return mockActivities;
   }
@@ -1324,8 +1542,7 @@ export async function correctExamWithAI(
   file: File,
   answerKey: Record<string, string>
 ): Promise<{ studentAnswers: Record<string, string>; score: number; feedback: string }> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
+  
   const mockAnswers: Record<string, string> = {};
   Object.keys(answerKey).forEach((key) => {
     const options = ['A', 'B', 'C', 'D', 'E'];
@@ -1346,7 +1563,7 @@ export async function correctExamWithAI(
     feedback: `Correção simulada: O aluno acertou ${correctCount} de ${totalQuestions} questões (${mockScore}/100).`
   };
 
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  if (!canUseRemoteAIProxy()) {
     console.warn('Sentry AI: Chave API ausente. Usando correção de prova simulada.');
     await new Promise(resolve => setTimeout(resolve, 2000));
     return mockFallback;
@@ -1403,8 +1620,7 @@ export interface VoiceReportResult {
  * Transforma uma transcrição livre de ditado pedagógico por voz em um relatório MSEP estruturado.
  */
 export async function formatVoiceReport(transcription: string): Promise<VoiceReportResult> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
+  
   const mockFallback: VoiceReportResult = {
     student: 'Não identificado',
     competency: 'Competência Geral do Componente',
@@ -1412,7 +1628,7 @@ export async function formatVoiceReport(transcription: string): Promise<VoiceRep
     actions: 'Revisar conceitos operacionais na próxima prática.'
   };
 
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  if (!canUseRemoteAIProxy()) {
     console.warn('Sentry AI: Chave API ausente. Usando formatação de voz simulada.');
     await new Promise(resolve => setTimeout(resolve, 1000));
     return mockFallback;
@@ -1465,8 +1681,7 @@ export interface AIReportInput {
  * Gera um relatório pedagógico profundo da IA para impressão limpa (A4)
  */
 export async function generateAIReport(input: AIReportInput): Promise<string> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
+  
   const mockFallback = `# RELATÓRIO INDIVIDUAL DE DESEMPENHO E INTERVENÇÃO
 **Instituição:** PE Generator - Educação Profissionalizante
 **Data de Emissão:** ${new Date().toLocaleDateString()} | **Unidade Curricular:** ${input.unitName}
@@ -1493,7 +1708,7 @@ As atividades avaliativas práticas desenvolvidas neste módulo indicam que a ma
 Assinatura do Docente Responsável: Prof. ${input.professorName}
 `;
 
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  if (!canUseRemoteAIProxy()) {
     console.warn('Sentry AI: Chave API ausente. Usando relatório simulado.');
     await new Promise(resolve => setTimeout(resolve, 2000));
     return mockFallback;
@@ -1587,6 +1802,15 @@ INSTRUÇÕES DE DIÁLOGO:
 4. NUNCA gere o markdown completo de impressão durante o diálogo regular. Apenas discuta e construa os pontos do parecer.`
 };
 
+export interface CopilotContextData {
+  unitName?: string;
+  className?: string;
+  intention?: string;
+  capabilities?: string[];
+  students?: Array<{ name: string; ra: string; average: number }>;
+  [key: string]: unknown;
+}
+
 /**
  * Envia o histórico do chat de conversação e a nova resposta do usuário para o Gemini
  */
@@ -1594,10 +1818,9 @@ export async function sendMessageToCopilot(
   mode: 'PLAN' | 'ACTIVITIES' | 'REPORT',
   history: CopilotMessage[],
   userInput: string,
-  contextData: any
+  contextData: CopilotContextData
 ): Promise<string> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
+  
   const mockReplies: Record<'PLAN' | 'ACTIVITIES' | 'REPORT', string[]> = {
     PLAN: [
       `Entendi a sua preferência. É uma excelente decisão integrar esse foco prático na Unidade Curricular de ${contextData?.unitName || 'Curso'}. Como você prefere que os alunos realizem a verificação física no laboratório: utilizando kits didáticos prontos ou montando o circuito do zero em matriz de contatos?`,
@@ -1616,7 +1839,7 @@ export async function sendMessageToCopilot(
     ]
   };
 
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  if (!canUseRemoteAIProxy()) {
     await new Promise(resolve => setTimeout(resolve, 1500));
     
     if (mode === 'ACTIVITIES') {
@@ -1670,11 +1893,10 @@ Use essas informações de contexto pedagógico para guiar sua conversa com o pr
 export async function finalizeCopilotGeneration(
   mode: 'PLAN' | 'ACTIVITIES' | 'REPORT',
   history: CopilotMessage[],
-  contextData: any
-): Promise<any> {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
-  if (!apiKey || apiKey === 'SuaApiKeyDoGoogleGeminiAqui') {
+  contextData: CopilotContextData
+): Promise<unknown> {
+  
+  if (!canUseRemoteAIProxy()) {
     await new Promise(resolve => setTimeout(resolve, 2000));
     // Retornar fallback simulado coerente baseado no modo
     if (mode === 'PLAN') {
@@ -1808,7 +2030,7 @@ A turma ${contextData?.className} foi analisada em conjunto com o docente via Se
 
 Tabela de Rendimento Consolidado dos Estudantes:
 | Aluno | RA | Média | Status de Risco |
-${contextData?.students?.map((s: any) => `| ${s.name} | ${s.ra} | ${s.average} pts | ${s.average < 50 ? 'Crítico (Recuperação)' : 'Estável'} |`).join('\n')}
+${contextData?.students?.map((s) => `| ${s.name} | ${s.ra} | ${s.average} pts | ${s.average < 50 ? 'Crítico (Recuperação)' : 'Estável'} |`).join('\n')}
 
 ## 2. CORPO DO DESENVOLVIMENTO
 As discussões bilaterais entre o docente e a IA Sentry determinaram que o foco das ações deve recair sobre a reposição das atividades de laboratório. O professor apontou facilidade da turma em relação aos conceitos introdutórios, mas deficiências operacionais significativas sob estresse de montagem.

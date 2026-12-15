@@ -6,7 +6,7 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Administrador Único do sistema: Wellington.norberto91@gmail.com
+    // Administrador Único do sistema: wellington.norberto91@gmail.com
     function isSoleAdmin() {
       return isAuthenticated() && (
         request.auth.token.email == 'wellington.norberto91@gmail.com' ||
@@ -31,6 +31,19 @@ service cloud.firestore {
       return isSoleAdmin() || (isApprovedUser() && userDoc().canEdit == true);
     }
 
+    function isOwner(data) {
+      return isAuthenticated() && data.createdByUid == request.auth.uid;
+    }
+
+    function isCreatingOwnResource() {
+      return isAuthenticated() && request.resource.data.createdByUid == request.auth.uid;
+    }
+
+    function keepsSameOwner() {
+      return !('createdByUid' in request.resource.data) ||
+        request.resource.data.createdByUid == resource.data.createdByUid;
+    }
+
     // Governança Global do Sistema e da IA (Leitura para autenticados, escrita exclusiva do Admin Único)
     match /system_config/{docId} {
       allow read: if isAuthenticated();
@@ -40,7 +53,6 @@ service cloud.firestore {
     // Coleção de Usuários e Pré-Cadastros
     match /users/{uid} {
       allow read: if isSoleAdmin() || (isAuthenticated() && request.auth.uid == uid);
-      // Permite auto-pré-cadastro apenas como 'user' e 'pending' sem permissão de edição
       allow create: if isSoleAdmin() || (
         isAuthenticated() &&
         request.auth.uid == uid &&
@@ -48,7 +60,6 @@ service cloud.firestore {
         request.resource.data.status == 'pending' &&
         request.resource.data.canEdit == false
       );
-      // Somente o Administrador Único pode aprovar, alterar permissões ou excluir usuários
       allow update, delete: if isSoleAdmin();
     }
 
@@ -62,28 +73,80 @@ service cloud.firestore {
       allow update, delete: if isSoleAdmin();
     }
 
-    // Turmas e Planos de Curso (Visíveis ao criador e ao Admin; edição exige autorização do Admin)
+    // Turmas e Planos de Curso (Isolados por proprietário; edição exige autorização do Admin)
     match /teaching_plans/{planId} {
-      allow read: if isSoleAdmin() || (
-        isApprovedUser() && (
-          !('createdByUid' in resource.data) ||
-          resource.data.createdByUid == '' ||
-          resource.data.createdByUid == request.auth.uid
-        )
-      );
-      allow create: if isApprovedUser();
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
       allow update: if isSoleAdmin() || (
         isApprovedUser() &&
-        (resource.data.createdByUid == request.auth.uid || !('createdByUid' in resource.data)) &&
+        isOwner(resource.data) &&
+        keepsSameOwner() &&
         (hasUserEditPermission() || resource.data.editAuthorized == true)
       );
       allow delete: if isSoleAdmin();
     }
 
-    // Demais coleções pedagógicas para usuários aprovados
-    match /{document=**} {
-      allow read: if isApprovedUser();
-      allow write: if isApprovedUser();
+    // Alunos matriculados nas turmas do docente
+    match /students/{studentId} {
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+    }
+
+    // Dossiês digitais individuais
+    match /dossiers/{studentId} {
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+    }
+
+    // Matrizes formativas e planos de ensino MSEP
+    match /assessments_formativa/{docId} {
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+    }
+
+    // Painel de atividades, entregas, notas e pareceres IA
+    match /evaluation_data/{docId} {
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+    }
+
+    // Registros de frequência e chamada inteligente por QR Code
+    match /attendance_records/{docId} {
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+    }
+
+    // Calendário escolar (feriados/recessos) e notas do docente
+    match /calendars/{docId} {
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+    }
+
+    match /calendar_notes/{docId} {
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+    }
+
+    // Biblioteca de rubricas reutilizáveis do docente
+    match /reusable_rubrics/{docId} {
+      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
   }
 }

@@ -1,3 +1,4 @@
+import { AppIcon } from '../components/ui/AppIcon';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthAccess } from '../hooks/useAdmin';
@@ -12,7 +13,7 @@ import { SUPER_ADMIN_EMAIL } from '../firebase/config';
 import UserForm from '../components/Admin/UserForm';
 import { UserTable } from '../components/Admin/UserTable';
 import { AIGovernanceCard } from '../components/Admin/AIGovernanceCard';
-import { showToast } from '../components/ui/Toast';
+import { showToast } from '../components/ui/toastBus';
 import {
   MessageCircle,
   MessageSquare,
@@ -21,7 +22,6 @@ import {
   Copy,
   X,
 } from 'lucide-react';
-import '../styles/admin.css';
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
@@ -101,13 +101,13 @@ export default function AdminDashboard() {
   const editAuthorizedCount = users.filter(u => u.canEdit).length;
 
   return (
-    <div className="admin-dashboard space-y-space-lg">
+    <div className="space-y-space-lg">
       {/* Executive Header — Google Stitch Pattern */}
       <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md bg-surface-container-lowest p-space-lg rounded-xl shadow-sm">
         <div className="flex flex-col gap-space-xs">
           <div className="flex items-center gap-space-sm">
             <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
-              <span className="material-symbols-outlined text-[0.875rem]">verified</span>
+              <AppIcon name="verified" className="text-[0.875rem]" />
               Configurações &amp; Auditoria
             </span>
             <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
@@ -123,25 +123,25 @@ export default function AdminDashboard() {
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-space-sm">
-          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-2.5">
-            <span className="material-symbols-outlined text-tertiary">schedule</span>
-            <div>
-              <p className="font-label-sm uppercase text-secondary">Pendentes</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-space-sm shrink-0">
+          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-3 min-w-[145px]">
+            <AppIcon name="schedule" className="text-tertiary text-[1.25rem]" />
+            <div className="min-w-0">
+              <p className="font-label-sm uppercase text-secondary whitespace-nowrap">Pendentes</p>
               <p className="font-headline-sm text-tertiary">{pendingCount}</p>
             </div>
           </div>
-          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-2.5">
-            <span className="material-symbols-outlined text-emerald-700">verified_user</span>
-            <div>
-              <p className="font-label-sm uppercase text-secondary">Aprovados</p>
+          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-3 min-w-[145px]">
+            <AppIcon name="verified_user" className="text-emerald-700 text-[1.25rem]" />
+            <div className="min-w-0">
+              <p className="font-label-sm uppercase text-secondary whitespace-nowrap">Aprovados</p>
               <p className="font-headline-sm text-emerald-700">{approvedCount}</p>
             </div>
           </div>
-          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-2.5">
-            <span className="material-symbols-outlined text-primary">lock_open</span>
-            <div>
-              <p className="font-label-sm uppercase text-secondary">Com Edição</p>
+          <div className="bg-surface-container-low px-4 py-3 rounded-xl flex items-center gap-3 min-w-[155px]">
+            <AppIcon name="lock_open" className="text-primary text-[1.25rem]" />
+            <div className="min-w-0">
+              <p className="font-label-sm uppercase text-secondary whitespace-nowrap">Com Edição</p>
               <p className="font-headline-sm text-primary">{editAuthorizedCount}</p>
             </div>
           </div>
