@@ -60,7 +60,7 @@ describe('Security Sentinel — Content Moderation Engine', () => {
     expect(malware.category).toBe('phishing_malware');
   });
 
-  it('allows legitimate technical SENAI educational content without false positives', () => {
+  it('allows legitimate technical educational content without false positives', () => {
     const educational = flattenPayloadToText({
       name: 'Técnico em Eletromecânica - 2026',
       objetivo:
@@ -82,7 +82,7 @@ describe('Security Sentinel — Content Moderation Engine', () => {
       source: 'Editor de Turmas',
       access: {
         uid: 'docente-uid-1',
-        email: 'docente@senai.br',
+        email: 'docente@escola.edu.br',
         name: 'Prof. Teste',
         isAdmin: false,
         isSuperAdmin: false,

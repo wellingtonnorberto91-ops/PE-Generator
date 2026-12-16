@@ -636,7 +636,7 @@ export function EvaluationPanel() {
   }, [students, activities, deliveries]);
 
   const renderPlan = activeAssessmentPlan || {
-    schoolName: "SENAI - Unidade de Educação Profissional",
+    schoolName: "Unidade de Educação Profissional",
     courseName: selectedPlanDetails?.name || "Curso Técnico",
     semester: activeModule?.name ? "Módulo" : "Módulo Geral",
     unitName: activeModule?.name || "Unidade Curricular",
@@ -710,7 +710,7 @@ export function EvaluationPanel() {
             <div className="flex justify-between items-center border-b-2 border-gray-800 pb-3">
               <div>
                 <h1 className="text-xl font-bold uppercase tracking-wider text-gray-900">Ficha Pedagógica de Rendimento Geral</h1>
-                <p className="text-xs text-gray-600 mt-1">PE Generator • SENAI Metodologia por Competências (MSEP)</p>
+                <p className="text-xs text-gray-600 mt-1">PE Generator • Metodologia por Competências</p>
               </div>
               <div className="text-right text-xs font-mono">
                 <p className="font-bold">Turma: {selectedPlanDetails?.name}</p>
@@ -800,7 +800,7 @@ export function EvaluationPanel() {
               <div className="flex justify-between items-center border-b-2 border-gray-800 pb-3">
                 <div>
                   <h1 className="text-xl font-bold uppercase tracking-wider text-gray-900">Ficha Individual de Avaliação Formativa</h1>
-                  <p className="text-xs text-gray-600 mt-1">PE Generator • SENAI Acompanhamento de Rendimento Individual</p>
+                  <p className="text-xs text-gray-600 mt-1">PE Generator • Acompanhamento de Rendimento Individual</p>
                 </div>
                 <div className="text-right text-xs">
                   <p className="font-bold">Turma: {selectedPlanDetails?.name}</p>
@@ -816,7 +816,7 @@ export function EvaluationPanel() {
 
               {/* Status de Critérios */}
               <div className="space-y-3">
-                <h3 className="text-xs uppercase font-bold text-gray-800">1. Desempenho nos Critérios Pedagógicos (MSEP)</h3>
+                <h3 className="text-xs uppercase font-bold text-gray-800">1. Desempenho nos Critérios Pedagógicos</h3>
                 <table className="w-full text-left text-[11px] border border-gray-300 border-collapse">
                   <thead>
                     <tr className="bg-gray-100 border-b border-gray-300 font-bold">
@@ -899,7 +899,7 @@ export function EvaluationPanel() {
             <div className="flex justify-between items-center border-b-2 border-gray-800 pb-3">
               <div>
                 <h1 className="text-xl font-bold uppercase tracking-wider text-gray-900">Dossiê Digital de Evidências Técnicas</h1>
-                <p className="text-xs text-gray-600 mt-1">PE Generator • SENAI Registro de Entregáveis e Arquivos Operacionais</p>
+                <p className="text-xs text-gray-600 mt-1">PE Generator • Registro de Entregáveis e Arquivos Operacionais</p>
               </div>
               <div className="text-right text-xs">
                 <p className="font-bold">Turma: {selectedPlanDetails?.name}</p>
@@ -962,8 +962,8 @@ export function EvaluationPanel() {
           <div className="space-y-6">
             <div className="flex justify-between items-center border-b-2 border-gray-800 pb-3">
               <div>
-                <h1 className="text-xl font-bold uppercase tracking-wider text-gray-900">Registro de Critérios de Avaliação MSEP</h1>
-                <p className="text-xs text-gray-600 mt-1">PE Generator • SENAI Relatório de Avaliação por Capacidade</p>
+                <h1 className="text-xl font-bold uppercase tracking-wider text-gray-900">Registro de Critérios de Avaliação</h1>
+                <p className="text-xs text-gray-600 mt-1">PE Generator • Relatório de Avaliação por Capacidade</p>
               </div>
               <div className="text-right text-xs">
                 <p className="font-bold">Turma: {selectedPlanDetails?.name}</p>
@@ -1006,7 +1006,7 @@ export function EvaluationPanel() {
 
             {/* Legendas */}
             <div className="border border-gray-300 p-3 rounded-lg text-[9px] font-mono space-y-1 bg-gray-50">
-              <p className="font-bold text-gray-800">Legenda de Conceitos da Metodologia MSEP:</p>
+              <p className="font-bold text-gray-800">Legenda de Conceitos da Metodologia por Competências:</p>
               <p><strong>D</strong>: Destaque (Aproveitamento superior a 85% e domínio autônomo da capacidade)</p>
               <p><strong>S</strong>: Satisfatório (Aproveitamento de 50% a 84% com domínio básico da capacidade)</p>
               <p><strong>NS</strong>: Não Satisfatório (Aproveitamento inferior a 50%, necessitando suporte pedagógico)</p>
@@ -1030,8 +1030,8 @@ export function EvaluationPanel() {
           <div className="space-y-6">
             <div className="flex justify-between items-center border-b-2 border-gray-800 pb-3">
               <div>
-                <h1 className="text-xl font-bold uppercase tracking-wider text-gray-900">Plano de Ensino por Competências (MSEP)</h1>
-                <p className="text-xs text-gray-600 mt-1 font-medium">SENAI • Educação Profissional • {renderPlan.schoolName}</p>
+                <h1 className="text-xl font-bold uppercase tracking-wider text-gray-900">Plano de Ensino por Competências</h1>
+                <p className="text-xs text-gray-600 mt-1 font-medium">Educação Profissional • {renderPlan.schoolName}</p>
               </div>
               <div className="text-right text-xs">
                 <p className="font-bold">Curso: {renderPlan.courseName}</p>
@@ -1181,7 +1181,7 @@ export function EvaluationPanel() {
             Painel de Atividades &amp; Lançamentos
           </h1>
           <p className="font-body-md text-secondary max-w-2xl">
-            Elaboração de avaliações guiadas por IA, portfólio de entregas, scanner óptico de provas e matriz de proficiência MSEP.
+            Elaboração de avaliações guiadas por IA, portfólio de entregas, scanner óptico de provas e matriz de proficiência por competências.
           </p>
         </div>
 
@@ -1385,7 +1385,7 @@ export function EvaluationPanel() {
               <Award size={48} className="mx-auto text-industrial-600 mb-4" />
               <h3 className="text-lg font-bold text-on-surface mb-1">Nenhuma Atividade Definida</h3>
               <p className="text-slate-400 text-sm max-w-md mx-auto leading-relaxed">
-                Clique no botão acima para sugerir atividades estruturadas e contextualizadas por IA, perfeitamente calibradas com os critérios da MSEP.
+                Clique no botão acima para sugerir atividades estruturadas e contextualizadas por IA, perfeitamente calibradas com os critérios de competências.
               </p>
             </div>
           ) : (
@@ -1741,7 +1741,7 @@ export function EvaluationPanel() {
             <div className="bg-industrial-800 border border-industrial-700 rounded-2xl p-6 hover:border-industrial-600 transition-all flex flex-col justify-between shadow-xl space-y-4">
               <div className="space-y-2">
                 <div className="w-10 h-10 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center justify-center text-emerald-700"><ClipboardList size={20} /></div>
-                <h4 className="font-bold text-on-surface text-sm">Registro de Critérios MSEP Integrado</h4>
+                <h4 className="font-bold text-on-surface text-sm">Registro de Critérios Pedagógicos Integrado</h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Matriz oficial do Plano de Ensino vinculando cada capacidade e critério pedagógico com o conceito atingido por todos os alunos da turma.
                 </p>
@@ -1866,7 +1866,7 @@ export function EvaluationPanel() {
                     <BookOpen className="text-primary" size={18} />
                     Plano de Ensino & Avaliação Formativa
                   </h3>
-                  <p className="text-xs text-slate-400 mt-1">Metodologia por Competências (MSEP) • {activeAssessmentPlan.schoolName}</p>
+                  <p className="text-xs text-slate-400 mt-1">Metodologia por Competências • {activeAssessmentPlan.schoolName}</p>
                 </div>
                 <div className="flex gap-2 w-full sm:w-auto">
                   <button
@@ -1913,7 +1913,7 @@ export function EvaluationPanel() {
                     <thead>
                       <tr className="bg-industrial-900 border-b border-industrial-700 text-slate-400">
                         <th className="p-3 border-r border-industrial-700 w-1/3">Capacidade a ser Avaliada</th>
-                        <th className="p-3 border-r border-industrial-700 w-1/3">Critério de Avaliação (MSEP)</th>
+                        <th className="p-3 border-r border-industrial-700 w-1/3">Critério de Avaliação</th>
                         {students.map(s => (
                           <th key={s.id} className="p-3 border-r border-industrial-700 text-center text-[10px] truncate max-w-[80px] font-mono" title={s.name}>
                             {s.name.split(' ')[0]} <br />

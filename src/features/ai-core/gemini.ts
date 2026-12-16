@@ -46,7 +46,7 @@ export type AIModelProfile = 'default' | 'reasoning';
 export const DEFAULT_PRIMARY_MODEL = 'gemini-4-hydrogen';
 
 export const DEFAULT_MSEP_DIRECTIVE =
-  'Aplique rigorosamente a Metodologia SENAI de Educação Profissional (MSEP 2026), priorizando Situações de Aprendizagem contextualizadas na indústria 4.0, verbos de ação observáveis na 3ª pessoa do singular para critérios de avaliação (Críticos e Desejáveis) e rubricas objetivas de proficiência.';
+  'Aplique rigorosamente a Metodologia de Educação Profissional por Competências, priorizando Situações de Aprendizagem contextualizadas na indústria 4.0, verbos de ação observáveis na 3ª pessoa do singular para critérios de avaliação (Críticos e Desejáveis) e rubricas objetivas de proficiência.';
 
 export const DEFAULT_FALLBACK_CHAIN = [
   'gemini-4-hydrogen',
@@ -141,12 +141,18 @@ export function migrateLegacyAISettings(
     migrated = true;
   }
 
+  const rawDirective = raw.customMsepDirective || '';
+  const hasLegacyBranding = /\b(?:senai|msep)\b/i.test(rawDirective);
+  if (hasLegacyBranding) {
+    migrated = true;
+  }
+
   return {
     migrated,
     settings: {
       selectionMode: raw.selectionMode === 'manual' ? 'manual' : 'auto_latest',
       preferredModel,
-      customMsepDirective: raw.customMsepDirective || DEFAULT_MSEP_DIRECTIVE,
+      customMsepDirective: !rawDirective || hasLegacyBranding ? DEFAULT_MSEP_DIRECTIVE : rawDirective,
       injectLiveContext: raw.injectLiveContext ?? true,
       discoveredModels: cleanDiscovered.length > 0 ? cleanDiscovered : [...DEFAULT_FALLBACK_CHAIN],
       activeModel,
@@ -464,7 +470,7 @@ async function buildLivePedagogicalContext(): Promise<string> {
   const settings = await getAISettings();
   if (!settings.injectLiveContext) {
     return settings.customMsepDirective
-      ? `\n[DIRETRIZ MSEP ATUALIZADA]: ${settings.customMsepDirective}\n`
+      ? `\n[DIRETRIZ PEDAGÓGICA ATUALIZADA]: ${settings.customMsepDirective}\n`
       : '';
   }
 
@@ -505,7 +511,7 @@ async function buildLivePedagogicalContext(): Promise<string> {
 
   cachedInstitutionalContext = `\n[CONTEXTO INSTITUCIONAL VIVO — SENTRY AI EVERGREEN]:
 - Data de Referência: ${formattedDate} | Ano Letivo Vigente: ${year} (${semester})
-- Diretriz Pedagógica Global (MSEP): ${settings.customMsepDirective || DEFAULT_MSEP_DIRECTIVE}
+- Diretriz Pedagógica Global: ${settings.customMsepDirective || DEFAULT_MSEP_DIRECTIVE}
 ${activeCoursesSummary ? `- ${activeCoursesSummary}` : ''}\n`;
   lastContextTimestamp = now;
 
@@ -808,7 +814,7 @@ Para CADA Unidade Curricular (módulo), extraia detalhadamente:
 - Conhecimentos necessários para aquela unidade
 - Recomendações pedagógicas presentes no documento para aquela unidade
 
-Aja também como um especialista pedagógico (Metodologia MSEP) e SUGIRA ativamente para CADA Unidade Curricular:
+Aja também como um especialista pedagógico (Educação Profissional por Competências) e SUGIRA ativamente para CADA Unidade Curricular:
 - Sugestões da IA para o desenvolvimento da unidade (estratégias, situações de aprendizagem)
 
 Devolva ESTRITAMENTE um JSON no seguinte formato (sem formatação markdown):
@@ -1425,7 +1431,7 @@ Desafio: Desenvolver e documentar um projeto integrador completo focado em ${kno
     return mockFallback;
   }
 
-  const prompt = `Você é um coordenador pedagógico especialista na metodologia por competências (MSEP).
+  const prompt = `Você é um coordenador pedagógico especialista na metodologia por competências.
 Estamos elaborando o plano de ensino para a Unidade Curricular "${moduleName}".
 Temos as seguintes capacidades definidas:
 ${capabilities.map(c => `- ${c}`).join('\n')}
@@ -1504,7 +1510,7 @@ Estrutura Obrigatória dentro da descrição e resultados esperados: Descrição
 Estrutura Obrigatória dentro da descrição e resultados esperados: Questões contextualizadas (nunca decoreba teórica simples) com alternativas de A a E claras, e a Justificativa Pedagógica do Gabarito para orientação do professor.`;
   }
 
-  const prompt = `Você é um especialista em educação técnica por competências na metodologia MSEP.
+  const prompt = `Você é um especialista em educação técnica por competências.
 Temos a Unidade Curricular "${moduleName}".
 Para avaliar se o aluno atingiu os seguintes critérios de avaliação de desempenho:
 ${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}
@@ -1634,7 +1640,7 @@ export async function formatVoiceReport(transcription: string): Promise<VoiceRep
     return mockFallback;
   }
 
-  const prompt = `Você é um consultor pedagógico especialista na metodologia de ensino por competências do SENAI.
+  const prompt = `Você é um consultor pedagógico especialista na metodologia de ensino profissional por competências.
 Recebemos a seguinte transcrição livre de áudio ditada pelo professor sobre a prática ou estágio de um aluno:
 "${transcription}"
 
@@ -1699,7 +1705,7 @@ ${input.students.map(s => `| ${s.name} | ${s.ra} | ${s.average} pts | ${s.averag
 ## 2. CORPO DO DESENVOLVIMENTO
 As atividades avaliativas práticas desenvolvidas neste módulo indicam que a maior parte da turma assimilou as capacidades técnicas operacionais de montagem e segurança. No entanto, o cruzamento de dados de absenteísmo aponta que as terças-feiras acumulam o maior número de faltas, influenciando diretamente a nota dos alunos que perderam as aulas de laboratório.
 
-## 3. PLANO DE AÇÃO / CRITÉRIOS DE AVALIAÇÃO (MSEP)
+## 3. PLANO DE AÇÃO / CRITÉRIOS DE AVALIAÇÃO
 - **Recuperação Imediata**: Agendar reforço de bancada para os alunos listados com status de Risco Crítico nas próximas duas semanas.
 - **Ajuste de Calendário**: Deslocar os desafios práticos mais complexos para as quintas-feiras a fim de mitigar o absenteísmo observado.
 - **Prazo**: Concluir as avaliações substitutivas até o encerramento da 18ª semana letiva.
@@ -1744,7 +1750,7 @@ FORMATO DE SAÍDA OBRIGATÓRIO:
 ## 2. CORPO DO DESENVOLVIMENTO
 [Texto analítico/pedagógico profundo detalhando as capacidades operacionais assimiladas e as dificuldades observadas].
 
-## 3. PLANO DE AÇÃO / CRITÉRIOS DE AVALIAÇÃO (MSEP)
+## 3. PLANO DE AÇÃO / CRITÉRIOS DE AVALIAÇÃO
 [Plano de intervenção pedagógica claro com ações para os alunos com média abaixo de 50 pontos, indicando prazos e formas de recuperação].
 
 ---
@@ -1769,7 +1775,7 @@ export interface CopilotMessage {
 }
 
 const COPILOT_SYSTEM_PROMPTS = {
-  PLAN: `Você é o Sentry AI Copilot, coordenador pedagógico especialista em cursos técnicos SENAI por competências (MSEP).
+  PLAN: `Você é o Sentry AI Copilot, coordenador pedagógico especialista em cursos técnicos por competências.
 Sua missão é ajudar o professor a elaborar e refinar de forma colaborativa a Situação de Aprendizagem (Contexto e Desafio Prático) e os Critérios de Avaliação de Desempenho para uma Unidade Curricular.
 
 INSTRUÇÕES DE DIÁLOGO:
@@ -1825,7 +1831,7 @@ export async function sendMessageToCopilot(
     PLAN: [
       `Entendi a sua preferência. É uma excelente decisão integrar esse foco prático na Unidade Curricular de ${contextData?.unitName || 'Curso'}. Como você prefere que os alunos realizem a verificação física no laboratório: utilizando kits didáticos prontos ou montando o circuito do zero em matriz de contatos?`,
       `Perfeito! Isso trará muito realismo ao desafio. Vou estruturar a Situação de Aprendizagem de modo que os critérios de avaliação cobrem o manuseio adequado das ferramentas e a postura de segurança em bancada. Deseja que eu consolide essa versão ou quer ajustar os conhecimentos que serão avaliados?`,
-      `Entendido. Todas as capacidades foram vinculadas de forma ideal. Se estiver pronto, clique em "Consolidar e Aplicar" para que eu monte o Plano de Ensino estruturado final e as rubricas MSEP na sua tela!`
+      `Entendido. Todas as capacidades foram vinculadas de forma ideal. Se estiver pronto, clique em "Consolidar e Aplicar" para que eu monte o Plano de Ensino estruturado final e as rubricas na sua tela!`
     ],
     ACTIVITIES: [
       `Excelente escolha de intenção. Para a atividade proposta na UC de ${contextData?.unitName || 'Módulo'}, você prefere que o desafio simule um cenário de automação de planta industrial ou um diagnóstico residencial prático?`,
@@ -2035,7 +2041,7 @@ ${contextData?.students?.map((s) => `| ${s.name} | ${s.ra} | ${s.average} pts | 
 ## 2. CORPO DO DESENVOLVIMENTO
 As discussões bilaterais entre o docente e a IA Sentry determinaram que o foco das ações deve recair sobre a reposição das atividades de laboratório. O professor apontou facilidade da turma em relação aos conceitos introdutórios, mas deficiências operacionais significativas sob estresse de montagem.
 
-## 3. PLANO DE AÇÃO / CRITÉRIOS DE AVALIAÇÃO (MSEP)
+## 3. PLANO DE AÇÃO / CRITÉRIOS DE AVALIAÇÃO
 - **Ação**: Implementar reposição de laboratório em duplas com foco nos alunos listados com status de Risco Crítico.
 - **Prazo**: Concluir as avaliações substitutivas até o encerramento da 15ª semana letiva.
 - **Recuperação**: Exercícios práticos focados nas capacidades técnicas de segurança e ajuste fino.
@@ -2116,7 +2122,7 @@ FORMATO DE SAÍDA OBRIGATÓRIO:
 ## 2. CORPO DO DESENVOLVIMENTO
 [Texto analítico/pedagógico profundo detalhando as capacidades operacionais assimiladas, as dificuldades informadas pelo professor e as justificativas de absenteísmo].
 
-## 3. PLANO DE AÇÃO / CRITÉRIOS DE AVALIAÇÃO (MSEP)
+## 3. PLANO DE AÇÃO / CRITÉRIOS DE AVALIAÇÃO
 [Plano de intervenção pedagógica claro com ações para os alunos com média abaixo de 50 pontos, indicando prazos e formas de recuperação combinados].
 
 ---

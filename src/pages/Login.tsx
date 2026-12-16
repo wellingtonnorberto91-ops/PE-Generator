@@ -242,7 +242,7 @@ export function Login() {
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                SENAI • MSEP
+                Educação Profissional • Competências
               </span>
             </div>
 

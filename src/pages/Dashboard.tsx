@@ -645,7 +645,7 @@ export function Dashboard() {
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              Sistema Oficial SENAI • Metodologia MSEP
+              Plataforma de Educação Profissional • Metodologia por Competências
             </span>
           </div>
           <h1 className="font-headline-lg text-on-surface tracking-tight mt-1">
@@ -765,7 +765,7 @@ export function Dashboard() {
               <span className="w-1.5 h-1.5 rounded-full bg-error animate-ping"></span>
               {schoolSummary.criticalCount > 0 ? 'Intervenção Urgente' : 'Sem Alertas'}
             </span>
-            <span className="font-body-sm text-secondary">Monitoramento MSEP</span>
+            <span className="font-body-sm text-secondary">Monitoramento Pedagógico</span>
           </div>
         </div>
 
@@ -798,7 +798,7 @@ export function Dashboard() {
         <div className="flex flex-col justify-between p-space-md bg-surface-container-lowest rounded-xl shadow-sm hover:shadow-md transition-shadow">
           <div className="flex items-start justify-between">
             <div className="flex flex-col">
-              <span className="font-label-sm text-secondary uppercase tracking-wider">Conformidade MSEP</span>
+              <span className="font-label-sm text-secondary uppercase tracking-wider">Conformidade Pedagógica</span>
               <div className="flex items-baseline gap-1 mt-1">
                 <span className="font-metric-display text-on-surface">100</span>
                 <span className="font-headline-sm text-secondary">%</span>
@@ -832,7 +832,7 @@ export function Dashboard() {
                   </h2>
                 </div>
                 <p className="font-body-sm text-secondary mt-0.5">
-                  Comparativo longitudinal de proficiência MSEP • Corte institucional fixado em 70%
+                  Comparativo longitudinal de proficiência por competências • Corte institucional fixado em 70%
                 </p>
               </div>
               <div className="flex items-center gap-space-xs bg-surface-container-low p-1 rounded-lg">
@@ -918,7 +918,7 @@ export function Dashboard() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="w-4 h-0.5 bg-tertiary"></span>
-                  <span className="font-body-sm text-tertiary font-semibold">Tendência MSEP</span>
+                  <span className="font-body-sm text-tertiary font-semibold">Tendência de Proficiência</span>
                 </div>
               </div>
             </div>
@@ -1155,7 +1155,7 @@ export function Dashboard() {
                     <span className="font-label-md font-bold text-on-error-container">
                       {Math.max(0, schoolSummary.totalModules - schoolSummary.completedPlans)} UCs sem Plano Salvo
                     </span>
-                    <span className="font-body-sm text-[10px] text-secondary">MSEP</span>
+                    <span className="font-body-sm text-[10px] text-secondary">Proficiência</span>
                   </div>
                   <p className="font-body-sm text-on-surface mt-0.5">
                     Gere os Planos de Ensino pendentes com o Sentry AI para liberar o Cronograma Gantt completo.
@@ -1255,7 +1255,7 @@ export function Dashboard() {
                   </div>
                   <div className="flex flex-col">
                     <span className="font-label-md font-bold text-on-surface">Situação de Aprendizagem</span>
-                    <span className="font-body-sm text-secondary">Avaliação Formativa MSEP</span>
+                    <span className="font-body-sm text-secondary">Avaliação Formativa por Competências</span>
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed text-[11px] font-bold whitespace-nowrap">

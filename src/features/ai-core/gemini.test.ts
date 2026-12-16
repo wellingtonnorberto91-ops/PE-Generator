@@ -78,7 +78,7 @@ describe('Sentry AI Evergreen Engine', () => {
       ]);
     });
 
-    it('ranks reasoning models first for complex MSEP reasoning profile', () => {
+    it('ranks reasoning models first for complex pedagogical reasoning profile', () => {
       const catalog: DiscoveredGeminiModel[] = [
         { id: 'gemini-4-hydrogen', displayName: '4 Hydrogen', version: '4.0', description: '' },
         { id: 'gemini-3.1-pro-preview', displayName: '3.1 Pro', version: '3.1', description: '' },

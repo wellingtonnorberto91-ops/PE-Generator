@@ -93,7 +93,7 @@ export function CurricularUnits() {
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label-sm">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              Mapeamento de Competências MSEP
+              Mapeamento de Competências Técnicas e Socioemocionais
             </span>
           </div>
           <h1 className="font-headline-lg text-on-surface tracking-tight mt-1">

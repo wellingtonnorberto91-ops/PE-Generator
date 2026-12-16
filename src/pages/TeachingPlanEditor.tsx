@@ -451,7 +451,7 @@ export function TeachingPlanEditor() {
           withOwnerMetadata(
             {
               planId: classId,
-              schoolName: 'SENAI - Unidade de Educação Profissional',
+              schoolName: 'Unidade de Educação Profissional',
               courseName: classPlan.name,
               unitName: mod.name,
               semester: plan.identificacao.semestre,
@@ -540,7 +540,7 @@ export function TeachingPlanEditor() {
             <div className="flex items-center gap-space-sm">
               <span className="px-2.5 py-0.5 rounded bg-primary-fixed text-primary font-label-sm uppercase tracking-wider flex items-center gap-1">
                 <AppIcon name="verified" className="text-[0.875rem]" />
-                Editor de Plano MSEP
+                Editor de Plano de Ensino
               </span>
               <span className="px-2.5 py-0.5 rounded bg-surface-container text-on-surface-variant font-label-sm flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>

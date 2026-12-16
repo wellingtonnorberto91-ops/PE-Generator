@@ -24,7 +24,7 @@ interface ModerationAiPayload {
   educationalFalsePositive?: boolean;
 }
 
-const MODERATION_SYSTEM_INSTRUCTION = `Você é o motor de segurança Sentinela do sistema educacional PE Generator (SENAI / MSEP).
+const MODERATION_SYSTEM_INSTRUCTION = `Você é o motor de segurança Sentinela do sistema educacional PE Generator (Educação Profissional por Competências).
 Sua função é classificar se um texto enviado por um usuário contém conteúdo REALMENTE MALICIOSO ou se é conteúdo educacional legítimo (falso positivo).
 
 Considere MALICIOSO:

@@ -26,12 +26,12 @@ function getContextMeta(mode: 'PLAN' | 'ACTIVITIES' | 'REPORT', contextData: Cop
   switch (mode) {
     case 'PLAN':
       return {
-        title: 'Ajuste de Plano MSEP',
+        title: 'Ajuste de Plano Pedagógico',
         greeting: `Olá! Sou o Sentry AI Copilot. Analisei o Plano de Ensino da UC de **${contextData?.unitName || 'Curso'}**. A versão inicial está pronta na sua tela. Como você prefere refinar os critérios ou a situação de aprendizagem? Tem algum equipamento de laboratório específico ou projeto de mercado que gostaria de focar?`,
       };
     case 'ACTIVITIES': {
       const labels: Record<string, string> = {
-        SA: 'Desafio Prático (MSEP)',
+        SA: 'Desafio Prático',
         ESTUDO_CASO: 'Estudo de Caso',
         TEORICA: 'Avaliação Teórica / Formativa',
       };

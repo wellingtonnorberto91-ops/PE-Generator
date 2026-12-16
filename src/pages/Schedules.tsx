@@ -748,7 +748,7 @@ export function Schedules() {
 
                   {activeAssessment?.learningContext && (
                     <div className="bg-industrial-900/40 p-2.5 rounded-lg border border-industrial-750">
-                      <div className="text-[9px] font-bold text-primary uppercase tracking-widest mb-1 font-mono">Situação de Aprendizagem (Contexto MSEP)</div>
+                      <div className="text-[9px] font-bold text-primary uppercase tracking-widest mb-1 font-mono">Situação de Aprendizagem (Contexto Pedagógico)</div>
                       <p className="text-xs text-on-surface-variant italic">"{activeAssessment.learningContext}"</p>
                     </div>
                   )}
@@ -939,7 +939,7 @@ export function Schedules() {
               <div className="bg-industrial-800 rounded-xl border border-industrial-700 p-5 shadow-sm space-y-4">
                 <div className="flex items-center gap-2 pb-3 border-b border-industrial-750">
                   <Users className="text-primary" size={18} />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface">Painel Analítico de Capacidades (MSEP)</h3>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface">Painel Analítico de Capacidades</h3>
                 </div>
 
                 {(!activeAssessment?.tableRows || activeAssessment.tableRows.length === 0) ? (
@@ -1142,10 +1142,10 @@ export function Schedules() {
                 <div className="border border-black p-3 flex items-center justify-between gap-4 mb-4">
                   <div className="flex items-center gap-3">
                     <div className="border-r border-black pr-4 font-bold text-lg tracking-wider text-red-600 font-mono">
-                      SENAI
+                      PE GENERATOR
                     </div>
                     <div>
-                      <h1 className="text-sm font-bold uppercase">Cronograma de Situação de Aprendizagem - MSEP</h1>
+                      <h1 className="text-sm font-bold uppercase">Cronograma de Situação de Aprendizagem</h1>
                       <p className="text-xs font-semibold">{selectedPlan.name}</p>
                     </div>
                   </div>
@@ -1164,7 +1164,7 @@ export function Schedules() {
                   </div>
                   {activeAssessment?.learningContext && (
                     <div className="border-t border-gray-300 pt-1 mt-1 text-[9px]">
-                      <strong>Situação de Aprendizagem (Contexto MSEP):</strong> "{activeAssessment.learningContext}"
+                      <strong>Situação de Aprendizagem (Contexto):</strong> "{activeAssessment.learningContext}"
                     </div>
                   )}
                   {activeAssessment?.capabilities && activeAssessment.capabilities.length > 0 && (

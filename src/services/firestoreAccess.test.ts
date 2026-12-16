@@ -44,7 +44,7 @@ describe('Firestore RBAC Access Helper', () => {
   it('ALWAYS prepends where(createdByUid == uid) for non-admin teachers', () => {
     const q = buildScopedQuery(
       'teaching_plans',
-      { isAdmin: false, uid: 'teacher-42', email: 'docente@senai.br' },
+      { isAdmin: false, uid: 'teacher-42', email: 'docente@escola.edu.br' },
       [orderBy('startDate', 'desc')]
     );
 
@@ -86,14 +86,14 @@ describe('Firestore RBAC Access Helper', () => {
   it('stamps createdByUid and createdByEmail via withOwnerMetadata', () => {
     const stamped = withOwnerMetadata(
       { name: 'Aluno A', ra: '12345' },
-      { isAdmin: false, uid: 'teacher-42', email: 'docente@senai.br' }
+      { isAdmin: false, uid: 'teacher-42', email: 'docente@escola.edu.br' }
     );
 
     expect(stamped).toEqual({
       name: 'Aluno A',
       ra: '12345',
       createdByUid: 'teacher-42',
-      createdByEmail: 'docente@senai.br',
+      createdByEmail: 'docente@escola.edu.br',
     });
   });
 });

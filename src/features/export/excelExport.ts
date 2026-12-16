@@ -17,7 +17,7 @@ function triggerDownload(buffer: ExcelJS.Buffer, filename: string) {
 
 export async function exportTeachingPlanToExcel(plan: ModuleTeachingPlan) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'PE Generator - SENAI MSEP';
+  wb.creator = 'PE Generator - Educação Profissional';
   wb.created = new Date();
 
   // 1. Aba Identificação & Situação de Aprendizagem

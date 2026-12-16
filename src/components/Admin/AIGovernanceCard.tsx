@@ -130,7 +130,7 @@ export function AIGovernanceCard() {
             Governança &amp; Atualização Contínua da Inteligência Artificial
           </h2>
           <p className="font-body-sm text-secondary mt-0.5">
-            Descoberta automática da versão mais recente do Google Gemini (`v1beta/models`), cadeia de fallback anti-depreciação e injeção de contexto pedagógico MSEP em tempo real.
+            Descoberta automática da versão mais recente do Google Gemini (`v1beta/models`), cadeia de fallback anti-depreciação e injeção de contexto pedagógico por competências em tempo real.
           </p>
         </div>
 
@@ -240,11 +240,11 @@ export function AIGovernanceCard() {
         </div>
       </div>
 
-      {/* Diretriz Pedagógica Global (System Prompt MSEP) */}
+      {/* Diretriz Pedagógica Global (System Prompt) */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <label className="font-label-sm uppercase text-secondary">
-            Diretriz Pedagógica Global MSEP (Injetada em tempo real em todos os prompts da Sentry AI)
+            Diretriz Pedagógica Global (Injetada em tempo real em todos os prompts da Sentry AI)
           </label>
           <button
             type="button"
@@ -256,7 +256,7 @@ export function AIGovernanceCard() {
             }
             className="font-label-sm text-primary hover:underline cursor-pointer"
           >
-            Restaurar Padrão MSEP 2026
+            Restaurar Padrão Pedagógico 2026
           </button>
         </div>
         <textarea

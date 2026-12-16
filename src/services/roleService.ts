@@ -344,7 +344,7 @@ export function buildApprovalNotificationChannels(user: ManagedUser) {
       : 'Docente Aprovado (Criação, Edição e Exclusão dos próprios Planos, Turmas e Cronogramas)';
 
   const message =
-    `Olá ${user.name || user.email}! Seu cadastro no *PE Generator (SENAI)* foi *APROVADO* pela Administração (${SUPER_ADMIN_EMAIL}).\n\n` +
+    `Olá ${user.name || user.email}! Seu cadastro no *PE Generator* foi *APROVADO* pela Administração (${SUPER_ADMIN_EMAIL}).\n\n` +
     `• E-mail de acesso: ${user.email}\n` +
     `• Perfil: ${roleText}\n` +
     `• Acesse agora em: ${appUrl}/login`;

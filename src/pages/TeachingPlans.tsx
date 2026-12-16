@@ -85,7 +85,7 @@ export function TeachingPlans() {
             </span>
           </div>
           <h1 className="font-headline-lg text-on-surface tracking-tight mt-1">
-            Planos de Ensino por Competências (MSEP)
+            Planos de Ensino por Competências
           </h1>
           <p className="font-body-md text-secondary">
             Gerencie, edite inline e exporte em Excel (.xlsx) ou PDF A4 os planos detalhados de cada módulo curricular

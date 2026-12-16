@@ -497,7 +497,7 @@ export function Classes() {
               <summary className="flex justify-between items-center cursor-pointer font-bold text-xs uppercase text-slate-400 hover:text-on-surface select-none transition-colors mb-4">
                 <span className="flex items-center gap-2">
                   <BookOpen size={16} className="text-primary group-open:animate-spin" />
-                  Dados e Metodologia MSEP Extraídos (Opcional - Expandir para Editar)
+                  Dados e Metodologia Pedagógica Extraídos (Opcional - Expandir para Editar)
                 </span>
                 <span className="text-[10px] text-primary group-open:hidden font-mono">Visualizar / Editar</span>
                 <span className="text-[10px] text-slate-500 hidden group-open:inline font-mono">Recolher</span>

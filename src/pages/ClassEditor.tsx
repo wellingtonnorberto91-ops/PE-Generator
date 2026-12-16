@@ -557,7 +557,7 @@ export function ClassEditor() {
           className={`flex-1 py-4 px-4 font-semibold text-sm border-b-2 text-center transition-all flex items-center justify-center gap-2 ${activeTab === 'msep' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-slate-400 hover:text-on-surface'}`}
         >
           <BookOpen size={16} />
-          Matriz Pedagógica MSEP
+          Matriz Pedagógica por Competências
         </button>
         <button 
           onClick={() => setActiveTab('schedule')}
@@ -751,7 +751,7 @@ export function ClassEditor() {
         {/* TAB 3: Matrix Pedagogical Suggestions (MSEP) */}
         {activeTab === 'msep' && (
           <div className="space-y-6">
-            <h2 className="text-lg font-bold text-on-surface mb-4">Matriz Pedagógica e Orientações (MSEP)</h2>
+            <h2 className="text-lg font-bold text-on-surface mb-4">Matriz Pedagógica e Orientações por Competências</h2>
             
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="md:col-span-2">

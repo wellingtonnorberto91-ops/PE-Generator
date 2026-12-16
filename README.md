@@ -1,6 +1,6 @@
-# PE-Generator — Liderança Educacional MSEP
+# PE-Generator — Liderança Educacional por Competências
 
-Plataforma web de gestão pedagógica voltada à **Metodologia SENAI de Educação Profissional (MSEP)**, integrando geração assistida por IA (**Sentry AI Evergreen**), motor logístico de cronogramas Gantt, chamada inteligente por QR Code, dossiê digital com reconhecimento de voz, exportação Excel (`.xlsx`) / impressão A4 e controle de acesso por **Administrador Único**.
+Plataforma web de gestão pedagógica voltada à **Educação Profissional por Competências**, integrando geração assistida por IA (**Sentry AI Evergreen**), motor logístico de cronogramas Gantt, chamada inteligente por QR Code, dossiê digital com reconhecimento de voz, exportação Excel (`.xlsx`) / impressão A4, controle de acesso **Multi-Admin RBAC** e **Sentinela Híbrida de Segurança**.
 
 ---
 

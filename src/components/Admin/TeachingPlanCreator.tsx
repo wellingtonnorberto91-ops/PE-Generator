@@ -86,7 +86,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
   const [loadingExistingPlans, setLoadingExistingPlans] = useState(false);
 
   // Estados para Rubricas e Níveis de Desempenho Dinâmicos
-  const [rubricName, setRubricName] = useState('Rubrica Padrão SENAI');
+  const [rubricName, setRubricName] = useState('Rubrica Padrão por Competências');
   const [subjectName, setSubjectName] = useState(() => {
     if (!module.name) return '';
     const nameUpper = module.name.toUpperCase();
@@ -1032,7 +1032,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                 </div>
 
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Os critérios de avaliação são gerados automaticamente para cada capacidade com base nos princípios da MSEP. Você pode refinar a geração fazendo o upload de um documento de referência (ex: MSEP PDF) ou selecionando uma metodologia anterior do banco de dados.
+                  Os critérios de avaliação são gerados automaticamente para cada capacidade com base na metodologia por competências. Você pode refinar a geração fazendo o upload de um documento de referência (ex: Guia Metodológico PDF) ou selecionando uma metodologia anterior do banco de dados.
                 </p>
                 {error && <p className="text-xs text-red-500 font-semibold">{error}</p>}
 
@@ -1223,7 +1223,7 @@ export function TeachingPlanCreator({ isOpen, onClose, module, courseName, planI
                   value={rubricName}
                   onChange={e => setRubricName(e.target.value)}
                   className="w-full bg-industrial-900 border border-industrial-700 rounded-lg px-3 py-1.5 text-xs text-on-surface focus:border-primary outline-none"
-                  placeholder="Ex: Rubrica Usinagem SENAI"
+                  placeholder="Ex: Rubrica Usinagem Industrial"
                 />
               </div>
               <div>

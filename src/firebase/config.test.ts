@@ -48,30 +48,30 @@ describe('Firebase Auth Multi-Admin Helpers', () => {
     it('returns true for an approved delegated Admin promoted by Super Admin', async () => {
       vi.mocked(getDoc).mockResolvedValueOnce({
         exists: () => true,
-        data: () => ({ role: 'admin', status: 'approved', email: 'coord@senai.br' }),
+        data: () => ({ role: 'admin', status: 'approved', email: 'coord@escola.edu.br' }),
       } as any);
 
-      const result = await isAdmin('delegated-admin-uid', 'coord@senai.br');
+      const result = await isAdmin('delegated-admin-uid', 'coord@escola.edu.br');
       expect(result).toBe(true);
     });
 
     it('returns false if a delegated Admin is suspended or blocked', async () => {
       vi.mocked(getDoc).mockResolvedValueOnce({
         exists: () => true,
-        data: () => ({ role: 'admin', status: 'suspended', email: 'coord@senai.br' }),
+        data: () => ({ role: 'admin', status: 'suspended', email: 'coord@escola.edu.br' }),
       } as any);
 
-      const result = await isAdmin('suspended-admin-uid', 'coord@senai.br');
+      const result = await isAdmin('suspended-admin-uid', 'coord@escola.edu.br');
       expect(result).toBe(false);
     });
 
     it('returns false if the user role is standard user', async () => {
       vi.mocked(getDoc).mockResolvedValueOnce({
         exists: () => true,
-        data: () => ({ role: 'user', status: 'approved', email: 'docente@senai.br' }),
+        data: () => ({ role: 'user', status: 'approved', email: 'docente@escola.edu.br' }),
       } as any);
 
-      const result = await isAdmin('user-uid', 'docente@senai.br');
+      const result = await isAdmin('user-uid', 'docente@escola.edu.br');
       expect(result).toBe(false);
     });
 

@@ -265,7 +265,7 @@ export function AppLayout() {
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               <span className="font-label-sm text-on-surface">Sincronizado</span>
             </div>
-            <span className="font-label-sm text-secondary">v4.8 • MSEP</span>
+            <span className="font-label-sm text-secondary">v4.8 • Competências</span>
           </div>
           <div
             className="flex items-center justify-between px-space-sm py-1 rounded-lg bg-primary-fixed/40 text-primary"
