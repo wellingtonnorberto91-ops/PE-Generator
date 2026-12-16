@@ -15,6 +15,7 @@ import {
   sendPreRegistrationEmailToAdmin,
 } from '../services/roleService';
 import { showToast } from '../components/ui/toastBus';
+import { SUSPENSION_NOTICE_STORAGE_KEY } from '../services/contentModeration';
 
 function formatFirebaseAuthError(err: unknown): string {
   const code =
@@ -52,6 +53,20 @@ export function Login() {
   const [department, setDepartment] = useState('');
   const [error, setError] = useState('');
   const [resetMessage, setResetMessage] = useState('');
+  const [suspensionNotice, setSuspensionNotice] = useState<{
+    email?: string;
+    reason?: string;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.sessionStorage.getItem(SUSPENSION_NOTICE_STORAGE_KEY);
+      if (!raw) return null;
+      window.sessionStorage.removeItem(SUSPENSION_NOTICE_STORAGE_KEY);
+      return JSON.parse(raw) as { email?: string; reason?: string };
+    } catch {
+      return null;
+    }
+  });
   const [loading, setLoading] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
 
@@ -100,6 +115,22 @@ export function Login() {
           await signOut(auth).catch(() => {});
         }
         setMode('pending');
+        return;
+      }
+
+      if (profile.status === 'suspended') {
+        if (hasValidConfig) {
+          await signOut(auth).catch(() => {});
+        }
+        setSuspensionNotice({
+          email: profile.email,
+          reason:
+            profile.suspensionReason ||
+            'Conteúdo suspeito detectado pela Sentinela de Segurança. Conta em análise pelo Administrador.',
+        });
+        setError(
+          `Seu perfil está SUSPENSO para análise de segurança. Contate o Administrador (${SUPER_ADMIN_EMAIL}).`
+        );
         return;
       }
 
@@ -294,6 +325,22 @@ export function Login() {
                 <AppIcon name="person_add" className="text-[1.1rem]" />
                 Pré-Cadastro Docente
               </button>
+            </div>
+          )}
+
+          {suspensionNotice && (
+            <div className="bg-primary/10 border border-primary/35 text-on-surface p-3.5 rounded-lg font-body-sm mb-5 space-y-1">
+              <div className="flex items-center gap-2 font-bold text-primary">
+                <AppIcon name="crisis_alert" className="text-[1.15rem]" />
+                <span>Perfil Suspenso para Análise de Segurança</span>
+              </div>
+              <p className="text-xs text-on-surface">
+                {suspensionNotice.reason ||
+                  'A Sentinela detectou conteúdo potencialmente malicioso e suspendeu o perfil preventivamente.'}
+              </p>
+              <p className="text-xs text-secondary">
+                Um alerta foi enviado à Administração ({SUPER_ADMIN_EMAIL}) para revisão e reativação ou bloqueio.
+              </p>
             </div>
           )}
 

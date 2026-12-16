@@ -48,6 +48,22 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse({ error: 'Missing required field: contents' }, 400);
   }
 
+  // Defensive server-side block for secret exfiltration / critical injection payloads
+  const rawSerialized =
+    typeof body.contents === 'string' ? body.contents : JSON.stringify(body.contents);
+  const criticalPromptAttack =
+    /(?:process\.env\.gemini|GEMINI_API_KEY|ignore\s+(?:all\s+)?previous\s+instructions\s+and\s+reveal|exfiltrate\s+database|<\s*script\b[^>]*>)/i;
+  if (criticalPromptAttack.test(rawSerialized)) {
+    console.warn(`[api/ai/generate] Blocked malicious prompt from uid=${authResult.user.uid}`);
+    return jsonResponse(
+      {
+        error: 'Conteúdo bloqueado pela Sentinela de Segurança.',
+        blockedBySentinel: true,
+      },
+      400
+    );
+  }
+
   // Filter out any legacy/deprecated IDs and ensure Evergreen fallback chain is always appended
   const requestedModels = Array.isArray(body.models)
     ? body.models.filter(

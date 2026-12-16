@@ -6,6 +6,8 @@ import { extractDataFromFile, formatVoiceReport } from '../../features/ai-core/g
 import { Dropzone } from '../ui/Dropzone';
 import { useAuthAccess } from '../../hooks/useAdmin';
 import { fetchScopedDocs, withOwnerMetadata } from '../../services/firestoreAccess';
+import { enforceContentSafety } from '../../services/contentModeration';
+import { showToast } from '../ui/toastBus';
 
 interface ClassPlan {
   id: string;
@@ -429,6 +431,27 @@ export function StudentsAndDossier() {
 
   const handleSaveDossier = async () => {
     if (!selectedStudent || !isFirestoreReady() || !db) return;
+    const safetyCheck = await enforceContentSafety({
+      payload: { student: selectedStudent.name, dossier },
+      source: 'Dossiê Individual de Aluno (StudentsAndDossier)',
+      access: {
+        uid: access.uid,
+        email: access.email,
+        name: access.profile?.name,
+        isAdmin: access.isAdmin,
+        isSuperAdmin: access.isSuperAdmin,
+      },
+    });
+    if (!safetyCheck.allowed) {
+      showToast(
+        safetyCheck.suspended
+          ? 'Conteúdo malicioso detectado pela Sentinela. Seu perfil foi suspenso para análise.'
+          : `Conteúdo bloqueado pela Sentinela: ${safetyCheck.finding.reason}`,
+        'error'
+      );
+      if (safetyCheck.suspended) window.location.assign('/login');
+      return;
+    }
     setSaving(true);
     try {
       const docRef = doc(db, 'dossiers', selectedStudent.id!);

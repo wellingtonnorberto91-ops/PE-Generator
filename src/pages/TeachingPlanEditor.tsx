@@ -1,10 +1,11 @@
 import { AppIcon } from '../components/ui/AppIcon';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { db, isFirestoreReady, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { db, isFirestoreReady, canUserEditPlan } from '../firebase/config';
 import { doc, getDoc, updateDoc, collection, where, addDoc } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
 import { fetchScopedDocs, withOwnerMetadata } from '../services/firestoreAccess';
+import { enforceContentSafety } from '../services/contentModeration';
 import {
   generateTeachingPlanAI,
   type ModuleTeachingPlan,
@@ -348,9 +349,30 @@ export function TeachingPlanEditor() {
 
   const handleSave = async () => {
     if (!classPlan || !plan || !mod || !classId) return;
-    // Se já havia plano salvo anteriormente, editar requer autorização do Admin
-    if (mod.teachingPlan && !canUserEditPlan(classPlan, access)) {
-      showToast(`Edição bloqueada: solicite autorização ao Administrador (${SUPER_ADMIN_EMAIL}).`, 'error');
+    if (!canUserEditPlan(classPlan, access)) {
+      showToast('Edição bloqueada: você só pode editar planos de turmas criadas por você.', 'error');
+      return;
+    }
+
+    const safetyCheck = await enforceContentSafety({
+      payload: plan,
+      source: 'Editor de Plano de Ensino (TeachingPlanEditor)',
+      access: {
+        uid: access.uid,
+        email: access.email,
+        name: access.profile?.name,
+        isAdmin: access.isAdmin,
+        isSuperAdmin: access.isSuperAdmin,
+      },
+    });
+    if (!safetyCheck.allowed) {
+      showToast(
+        safetyCheck.suspended
+          ? 'Conteúdo malicioso detectado pela Sentinela. Seu perfil foi suspenso para análise.'
+          : `Conteúdo bloqueado pela Sentinela: ${safetyCheck.finding.reason}`,
+        'error'
+      );
+      if (safetyCheck.suspended) navigate('/login', { replace: true });
       return;
     }
     setSaving(true);

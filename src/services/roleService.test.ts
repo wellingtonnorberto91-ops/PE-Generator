@@ -3,6 +3,7 @@ import {
   buildApprovalNotificationChannels,
   buildPreRegistrationMailtoForAdmin,
   getUsers,
+  updateUserRole,
 } from './roleService';
 import { canUserEditPlan, canUserViewPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
 
@@ -16,13 +17,29 @@ vi.mock('../firebase/config', async (importOriginal) => {
   };
 });
 
-describe('RBAC Role Service & Permission Policies', () => {
-  it('returns sole admin profile when running in Mock Mode (db === null)', async () => {
+describe('RBAC Multi-Admin Role Service & Ownership Policies', () => {
+  it('returns Super Admin profile when running in Mock Mode (db === null)', async () => {
     const users = await getUsers();
     expect(users).toHaveLength(1);
     expect(users[0].email).toBe(SUPER_ADMIN_EMAIL);
     expect(users[0].role).toBe('admin');
+    expect(users[0].isSuperAdmin).toBe(true);
     expect(users[0].canEdit).toBe(true);
+  });
+
+  it('prevents non-Super-Admin from promoting or demoting roles and protects Super Admin', async () => {
+    await expect(
+      updateUserRole('uid-1', 'admin', 'docente@senai.br', 'delegated-admin@senai.br')
+    ).rejects.toThrow(/Super Admin/i);
+
+    await expect(
+      updateUserRole('super-uid', 'user', SUPER_ADMIN_EMAIL, SUPER_ADMIN_EMAIL)
+    ).rejects.toThrow(/imutável/i);
+
+    // Super Admin promoting a normal user succeeds without error in mock mode
+    await expect(
+      updateUserRole('uid-1', 'admin', 'docente@senai.br', SUPER_ADMIN_EMAIL)
+    ).resolves.toBeUndefined();
   });
 
   it('builds multi-platform approval links with normalized Brazilian WhatsApp number', () => {
@@ -42,10 +59,10 @@ describe('RBAC Role Service & Permission Policies', () => {
     expect(channels.smsUrl).toContain('sms:+5511988887777?body=');
     expect(channels.telUrl).toBe('tel:+5511988887777');
     expect(channels.mailtoUrl).toContain('mailto:carlos@senai.br');
-    expect(channels.message).toContain('Criação e Edição Autorizadas pelo Administrador');
+    expect(channels.message).toContain('Docente Aprovado');
   });
 
-  it('builds pre-registration mailto addressed to the Sole Administrator', () => {
+  it('builds pre-registration mailto addressed to the Super Admin', () => {
     const link = buildPreRegistrationMailtoForAdmin({
       name: 'Profa. Ana',
       email: 'ana@senai.br',
@@ -58,30 +75,30 @@ describe('RBAC Role Service & Permission Policies', () => {
     expect(decodeURIComponent(link)).toContain('ana@senai.br');
   });
 
-  it('enforces plan visibility and edit authorization boundaries', () => {
+  it('enforces ownership boundaries: users edit only their own plans; admins edit everything', () => {
     const planOwnedByTeacherA = {
       createdByUid: 'uid-a',
       createdByEmail: 'a@senai.br',
       editAuthorized: false,
     };
 
-    // Sole admin can view and edit everything
+    // Super Admin and Delegated Admin can view and edit any teacher's plan
     expect(
       canUserViewPlan(planOwnedByTeacherA, {
         isAdmin: true,
-        uid: 'admin-uid',
-        email: SUPER_ADMIN_EMAIL,
+        uid: 'delegated-admin-uid',
+        email: 'coord@senai.br',
       })
     ).toBe(true);
     expect(
       canUserEditPlan(planOwnedByTeacherA, {
         isAdmin: true,
-        canEdit: false,
-        email: SUPER_ADMIN_EMAIL,
+        uid: 'delegated-admin-uid',
+        email: 'coord@senai.br',
       })
     ).toBe(true);
 
-    // Owner teacher can view, but cannot edit without authorization
+    // Teacher A can view and edit their OWN plan without needing extra admin unlock
     expect(
       canUserViewPlan(planOwnedByTeacherA, {
         isAdmin: false,
@@ -92,21 +109,21 @@ describe('RBAC Role Service & Permission Policies', () => {
     expect(
       canUserEditPlan(planOwnedByTeacherA, {
         isAdmin: false,
-        canEdit: false,
-        email: 'a@senai.br',
-      })
-    ).toBe(false);
-    expect(
-      canUserEditPlan({ editAuthorized: true }, {
-        isAdmin: false,
-        canEdit: false,
+        uid: 'uid-a',
         email: 'a@senai.br',
       })
     ).toBe(true);
 
-    // Other teacher cannot view Teacher A's plan
+    // Teacher B CANNOT view or edit Teacher A's plan
     expect(
       canUserViewPlan(planOwnedByTeacherA, {
+        isAdmin: false,
+        uid: 'uid-b',
+        email: 'b@senai.br',
+      })
+    ).toBe(false);
+    expect(
+      canUserEditPlan(planOwnedByTeacherA, {
         isAdmin: false,
         uid: 'uid-b',
         email: 'b@senai.br',

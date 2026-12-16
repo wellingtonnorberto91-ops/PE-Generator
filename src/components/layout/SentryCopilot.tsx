@@ -1,6 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { sendMessageToCopilot, finalizeCopilotGeneration } from '../../features/ai-core/gemini';
 import type { CopilotMessage } from '../../features/ai-core/gemini';
+import { useAuthAccess } from '../../hooks/useAdmin';
+import { enforceContentSafety } from '../../services/contentModeration';
+import { showToast } from '../ui/toastBus';
 import { X, Send, Sparkles, Loader2 } from 'lucide-react';
 
 interface CopilotContextData {
@@ -51,6 +55,8 @@ function SentryCopilotDrawer<TResult>({
   contextData,
   onApply,
 }: Omit<Props<TResult>, 'isOpen'>) {
+  const navigate = useNavigate();
+  const access = useAuthAccess();
   const meta = getContextMeta(mode, contextData);
   const [messages, setMessages] = useState<CopilotMessage[]>(() => [
     { role: 'model', text: meta.greeting },
@@ -70,10 +76,36 @@ function SentryCopilotDrawer<TResult>({
 
     const userText = input.trim();
     setInput('');
+    setSending(true);
+
+    const safetyCheck = await enforceContentSafety({
+      payload: userText,
+      source: `Sentry Copilot (${mode})`,
+      access: {
+        uid: access.uid,
+        email: access.email,
+        name: access.profile?.name,
+        isAdmin: access.isAdmin,
+        isSuperAdmin: access.isSuperAdmin,
+      },
+    });
+    if (!safetyCheck.allowed) {
+      setSending(false);
+      showToast(
+        safetyCheck.suspended
+          ? 'Prompt malicioso detectado pela Sentinela. Seu perfil foi suspenso para análise.'
+          : `Mensagem bloqueada pela Sentinela: ${safetyCheck.finding.reason}`,
+        'error'
+      );
+      if (safetyCheck.suspended) {
+        onClose();
+        navigate('/login', { replace: true });
+      }
+      return;
+    }
 
     const updatedHistory: CopilotMessage[] = [...messages, { role: 'user', text: userText }];
     setMessages(updatedHistory);
-    setSending(true);
 
     try {
       const reply = await sendMessageToCopilot(mode, messages, userText, contextData);

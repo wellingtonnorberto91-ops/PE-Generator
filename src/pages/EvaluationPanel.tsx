@@ -5,6 +5,7 @@ import { db, isFirestoreReady, canUserViewPlan } from '../firebase/config';
 import { orderBy, where, doc, setDoc, getDoc } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
 import { fetchScopedDocs, withOwnerMetadata } from '../services/firestoreAccess';
+import { enforceContentSafety } from '../services/contentModeration';
 import type { FormativaDoc, FormativaTableRow } from '../types';
 import { 
   correctExamWithAI
@@ -469,6 +470,27 @@ export function EvaluationPanel() {
   // Save whole panel evaluation state to database
   const handleSaveEvaluation = async () => {
     if (!selectedClassId || !selectedPlanDetails) return;
+    const safetyCheck = await enforceContentSafety({
+      payload: { activities, deliveries, aiReportText },
+      source: 'Painel de Avaliações e Pareceres (EvaluationPanel)',
+      access: {
+        uid: access.uid,
+        email: access.email,
+        name: access.profile?.name,
+        isAdmin: access.isAdmin,
+        isSuperAdmin: access.isSuperAdmin,
+      },
+    });
+    if (!safetyCheck.allowed) {
+      showToast(
+        safetyCheck.suspended
+          ? 'Conteúdo malicioso detectado pela Sentinela. Seu perfil foi suspenso para análise.'
+          : `Conteúdo bloqueado pela Sentinela: ${safetyCheck.finding.reason}`,
+        'error'
+      );
+      if (safetyCheck.suspended) window.location.assign('/login');
+      return;
+    }
     setSaving(true);
     try {
       if (!isFirestoreReady() || !db) {

@@ -16,6 +16,8 @@ import { db, isFirestoreReady } from '../firebase/config';
 import { collection, addDoc, deleteDoc, doc, orderBy } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
 import { fetchScopedDocs, withOwnerMetadata } from '../services/firestoreAccess';
+import { enforceContentSafety } from '../services/contentModeration';
+import { showToast } from '../components/ui/toastBus';
 import { 
   format, 
   startOfMonth, 
@@ -154,6 +156,29 @@ export function Calendars() {
     if (!selectedDayStr) return;
     if (!isFirestoreReady() || !db) {
       alert('Modo local sem Firebase configurado.');
+      return;
+    }
+    const safetyCheck = await enforceContentSafety({
+      payload: { selectedDayStr, modalType, modalDesc },
+      source: 'Calendário Escolar (Calendars)',
+      access: {
+        uid: access.uid,
+        email: access.email,
+        name: access.profile?.name,
+        isAdmin: access.isAdmin,
+        isSuperAdmin: access.isSuperAdmin,
+      },
+    });
+    if (!safetyCheck.allowed) {
+      showToast(
+        safetyCheck.suspended
+          ? 'Conteúdo malicioso detectado pela Sentinela. Seu perfil foi suspenso para análise.'
+          : `Conteúdo bloqueado pela Sentinela: ${safetyCheck.finding.reason}`,
+        'error'
+      );
+      if (safetyCheck.suspended) {
+        window.location.assign('/login');
+      }
       return;
     }
     setSaving(true);

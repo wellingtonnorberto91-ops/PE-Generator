@@ -1,5 +1,5 @@
 export type UserRole = 'admin' | 'user';
-export type UserApprovalStatus = 'pending' | 'approved' | 'blocked';
+export type UserApprovalStatus = 'pending' | 'approved' | 'suspended' | 'blocked';
 
 export interface UserAccessProfile {
   uid: string;
@@ -10,8 +10,12 @@ export interface UserAccessProfile {
   role: UserRole;
   status: UserApprovalStatus;
   canEdit: boolean;
+  isSuperAdmin?: boolean;
   createdAt?: string;
   approvedAt?: string;
+  suspendedAt?: string;
+  suspensionReason?: string;
+  lastIncidentId?: string;
 }
 
 export type UserProfile = UserAccessProfile;

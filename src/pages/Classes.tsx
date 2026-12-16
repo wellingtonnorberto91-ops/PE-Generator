@@ -5,12 +5,13 @@ import { Dropzone } from '../components/ui/Dropzone';
 import { showToast } from '../components/ui/toastBus';
 import { extractDataFromFile, type ExtractedTeachingPlan } from '../features/ai-core/gemini';
 import { calculateEndDate } from '../features/calendar/engine';
-import { BookOpen, Sparkles, Loader2, Play, Edit3, Plus, Lock, Unlock } from 'lucide-react';
+import { BookOpen, Sparkles, Loader2, Play, Edit3, Plus, Lock, Trash2 } from 'lucide-react';
 import { db, isFirestoreReady, canUserViewPlan, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
-import { collection, addDoc, orderBy, doc, updateDoc } from 'firebase/firestore';
+import { collection, addDoc, orderBy, doc, deleteDoc } from 'firebase/firestore';
 import { StudentsAndDossier } from '../components/classes/StudentsAndDossier';
 import { useAuthAccess } from '../hooks/useAdmin';
 import { fetchScopedDocs } from '../services/firestoreAccess';
+import { enforceContentSafety } from '../services/contentModeration';
 
 interface TeachingPlan {
   id?: string;
@@ -188,6 +189,28 @@ export function Classes() {
     }
     if (!tempPlanData) {
       showToast('Nenhum plano de curso carregado.', 'error');
+      return;
+    }
+
+    const safetyCheck = await enforceContentSafety({
+      payload: { className, tempPlanData },
+      source: 'Criação de Turma (Classes)',
+      access: {
+        uid: access.uid,
+        email: access.email,
+        name: access.profile?.name,
+        isAdmin: access.isAdmin,
+        isSuperAdmin: access.isSuperAdmin,
+      },
+    });
+    if (!safetyCheck.allowed) {
+      showToast(
+        safetyCheck.suspended
+          ? 'Conteúdo malicioso detectado pela Sentinela. Seu perfil foi suspenso para análise.'
+          : `Conteúdo bloqueado pela Sentinela: ${safetyCheck.finding.reason}`,
+        'error'
+      );
+      if (safetyCheck.suspended) navigate('/login', { replace: true });
       return;
     }
 
@@ -651,50 +674,13 @@ export function Classes() {
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          {access.isAdmin && p.id && (
+                          {p.id && (
                             <button
                               type="button"
-                              onClick={async () => {
-                                const nextAuth = !p.editAuthorized;
-                                try {
-                                  if (!isFirestoreReady() || !db) return;
-                                  await updateDoc(doc(db, 'teaching_plans', p.id!), {
-                                    editAuthorized: nextAuth,
-                                  });
-                                  setPlans(prev =>
-                                    prev.map(item =>
-                                      item.id === p.id ? { ...item, editAuthorized: nextAuth } : item
-                                    )
-                                  );
-                                  showToast(
-                                    nextAuth
-                                      ? `Edição da turma "${p.name}" liberada pelo Admin!`
-                                      : `Edição da turma "${p.name}" bloqueada pelo Admin.`,
-                                    'success'
-                                  );
-                                } catch (e) {
-                                  console.error(e);
-                                  showToast('Erro ao alterar autorização da turma.', 'error');
-                                }
-                              }}
-                              className={`px-2.5 py-1.5 rounded-lg font-label-sm flex items-center gap-1 transition-all cursor-pointer ${
-                                p.editAuthorized
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-tertiary-fixed text-on-tertiary-fixed'
-                              }`}
-                              title="Autorizar ou bloquear edição desta turma pelo docente"
-                            >
-                              {p.editAuthorized ? <Unlock size={13} /> : <Lock size={13} />}
-                              {p.editAuthorized ? 'Edição Liberada' : 'Liberar Edição'}
-                            </button>
-                          )}
-
-                          {p.id && (
-                            <button 
                               onClick={() => {
                                 if (!canEditThis) {
                                   showToast(
-                                    `Edição bloqueada: solicite autorização ao Administrador (${SUPER_ADMIN_EMAIL}).`,
+                                    'Edição bloqueada: você só pode editar turmas criadas por você.',
                                     'error'
                                   );
                                   return;
@@ -706,10 +692,32 @@ export function Classes() {
                                   ? 'bg-surface-container-lowest hover:bg-inverse-surface text-on-surface hover:text-inverse-on-surface'
                                   : 'bg-surface-container-highest text-secondary opacity-75'
                               }`}
-                              title={canEditThis ? 'Editar Turma' : 'Edição requer autorização do Administrador'}
+                              title={canEditThis ? 'Editar Turma' : 'Somente o autor ou Admin pode editar'}
                             >
                               {canEditThis ? <Edit3 size={14} /> : <Lock size={13} className="text-tertiary" />}
-                              {canEditThis ? 'Editar' : 'Bloqueado'}
+                              {canEditThis ? 'Editar' : 'Somente Leitura'}
+                            </button>
+                          )}
+
+                          {p.id && canEditThis && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!window.confirm(`Deseja realmente excluir a turma "${p.name}"?`)) return;
+                                try {
+                                  if (!isFirestoreReady() || !db) return;
+                                  await deleteDoc(doc(db, 'teaching_plans', p.id!));
+                                  setPlans((prev) => prev.filter((item) => item.id !== p.id));
+                                  showToast(`Turma "${p.name}" excluída.`, 'info');
+                                } catch (e) {
+                                  console.error(e);
+                                  showToast('Erro ao excluir turma.', 'error');
+                                }
+                              }}
+                              className="p-1.5 rounded-lg bg-error-container hover:opacity-90 text-on-error-container transition-all cursor-pointer"
+                              title="Excluir Turma"
+                            >
+                              <Trash2 size={14} />
                             </button>
                           )}
                         </div>

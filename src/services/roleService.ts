@@ -15,8 +15,15 @@ import {
   isSuperAdminEmail,
 } from '../firebase/config';
 
-import type { ManagedUser } from '../types';
+import type { ManagedUser, UserApprovalStatus, UserRole } from '../types';
 export type { ManagedUser };
+
+const STATUS_PRIORITY: Record<UserApprovalStatus, number> = {
+  suspended: 0,
+  pending: 1,
+  approved: 2,
+  blocked: 3,
+};
 
 export async function getUsers(): Promise<ManagedUser[]> {
   if (!db) {
@@ -24,65 +31,80 @@ export async function getUsers(): Promise<ManagedUser[]> {
       {
         uid: 'admin-wellington-uid',
         email: SUPER_ADMIN_EMAIL,
-        name: 'Wellington Norberto (Administrador Único)',
+        name: 'Wellington Norberto (Super Admin)',
         phone: '',
         department: 'Coordenação / Administração Geral',
         role: 'admin',
         status: 'approved',
         canEdit: true,
+        isSuperAdmin: true,
       },
     ];
   }
 
   const usersCol = collection(db, 'users');
   const snapshot = await getDocs(usersCol);
-  const list = snapshot.docs.map(d => {
+  const list = snapshot.docs.map((d) => {
     const data = d.data();
     const isSoleAdmin = isSuperAdminEmail(data.email);
+    const role: UserRole = isSoleAdmin || data.role === 'admin' ? 'admin' : 'user';
+    const status: UserApprovalStatus = isSoleAdmin ? 'approved' : (data.status || 'pending');
     return {
       uid: d.id,
       email: data.email || '',
       name: data.name || (data.email ? data.email.split('@')[0] : 'Docente'),
       phone: data.phone || '',
       department: data.department || '',
-      role: isSoleAdmin ? 'admin' : 'user',
-      status: isSoleAdmin ? 'approved' : (data.status || 'pending'),
-      canEdit: isSoleAdmin ? true : Boolean(data.canEdit),
+      role,
+      status,
+      canEdit: role === 'admin' || status === 'approved' || Boolean(data.canEdit),
+      isSuperAdmin: isSoleAdmin,
       createdAt: data.createdAt,
       approvedAt: data.approvedAt,
+      suspendedAt: data.suspendedAt,
+      suspensionReason: data.suspensionReason,
+      lastIncidentId: data.lastIncidentId,
     } as ManagedUser;
   });
 
-  // Ordenar: Pendentes no topo, depois Admin, depois Aprovados
+  // Ordenar: Suspensos no topo (urgente), Pendentes, Super Admin, Admins Delegados, depois Docentes
   return list.sort((a, b) => {
-    if (a.status === 'pending' && b.status !== 'pending') return -1;
-    if (a.status !== 'pending' && b.status === 'pending') return 1;
-    if (a.role === 'admin') return -1;
-    if (b.role === 'admin') return 1;
+    const pA = STATUS_PRIORITY[a.status] ?? 2;
+    const pB = STATUS_PRIORITY[b.status] ?? 2;
+    if (pA !== pB) return pA - pB;
+    if (a.isSuperAdmin && !b.isSuperAdmin) return -1;
+    if (!a.isSuperAdmin && b.isSuperAdmin) return 1;
+    if (a.role === 'admin' && b.role !== 'admin') return -1;
+    if (a.role !== 'admin' && b.role === 'admin') return 1;
     return (a.name || '').localeCompare(b.name || '');
   });
 }
 
 /**
- * Cria um usuário Docente a partir do Painel Admin usando uma instância secundária do Firebase,
- * para NÃO deslogar o Administrador Único (Wellington.norberto91@gmail.com).
+ * Cria um usuário Docente (ou Admin Delegado, se o autor for o Super Admin)
+ * usando uma instância secundária do Firebase para não desconectar a sessão Admin atual.
  */
 export async function createUser(
   email: string,
   password: string,
-  role: 'admin' | 'user' = 'user',
-  extra?: { name?: string; phone?: string; department?: string; canEdit?: boolean }
+  role: UserRole = 'user',
+  extra?: { name?: string; phone?: string; department?: string; canEdit?: boolean },
+  actorEmail?: string | null
 ) {
-  void role;
   const cleanEmail = email.trim();
   const isSoleAdmin = isSuperAdminEmail(cleanEmail);
-  const finalRole: 'admin' | 'user' = isSoleAdmin ? 'admin' : 'user';
+  const actorIsSuperAdmin = isSuperAdminEmail(actorEmail ?? auth?.currentUser?.email);
+  const finalRole: UserRole = isSoleAdmin
+    ? 'admin'
+    : actorIsSuperAdmin && role === 'admin'
+      ? 'admin'
+      : 'user';
 
   let uid = `user_${Date.now()}`;
 
   if (hasValidConfig) {
     const secondaryAppName = `AdminWorker_${Date.now()}`;
-    const existing = getApps().find(a => a.name === secondaryAppName);
+    const existing = getApps().find((a) => a.name === secondaryAppName);
     const secondaryApp = existing || initializeApp(firebaseConfig, secondaryAppName);
     try {
       const secondaryAuth = getAuth(secondaryApp);
@@ -102,14 +124,15 @@ export async function createUser(
     department: extra?.department?.trim() || 'Corpo Docente',
     role: finalRole,
     status: 'approved' as const,
-    canEdit: isSoleAdmin ? true : Boolean(extra?.canEdit),
+    canEdit: extra?.canEdit ?? true,
+    isSuperAdmin: isSoleAdmin,
     createdAt: now,
     approvedAt: now,
   };
 
   if (db) {
     await setDoc(doc(db, 'users', uid), profileData, { merge: true });
-    await setDoc(doc(db, 'roles', uid), { isAdmin: isSoleAdmin }, { merge: true });
+    await setDoc(doc(db, 'roles', uid), { isAdmin: finalRole === 'admin' }, { merge: true });
   }
 
   return { uid, ...profileData };
@@ -117,7 +140,7 @@ export async function createUser(
 
 /**
  * Realiza o Pré-Cadastro de um novo docente na tela de Login (status = 'pending')
- * e dispara o e-mail de solicitação de aprovação para Wellington.norberto91@gmail.com.
+ * e dispara o e-mail de solicitação de aprovação para o Super Admin.
  */
 export async function registerPreSignupUser(params: {
   name: string;
@@ -146,6 +169,7 @@ export async function registerPreSignupUser(params: {
     role: isSoleAdmin ? 'admin' : 'user',
     status: isSoleAdmin ? 'approved' : 'pending',
     canEdit: isSoleAdmin,
+    isSuperAdmin: isSoleAdmin,
     createdAt: now,
   };
 
@@ -162,7 +186,7 @@ export async function registerPreSignupUser(params: {
 }
 
 /**
- * Dispara o pré-cadastro por e-mail para o Administrador Único (Wellington.norberto91@gmail.com).
+ * Dispara o pré-cadastro por e-mail para o Super Admin (wellington.norberto91@gmail.com).
  */
 export async function sendPreRegistrationEmailToAdmin(user: {
   name?: string;
@@ -170,7 +194,8 @@ export async function sendPreRegistrationEmailToAdmin(user: {
   phone?: string;
   department?: string;
 }) {
-  const appUrl = typeof window !== 'undefined' ? window.location.origin : 'https://pe-generator-a7f2f.web.app';
+  const appUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://pe-generator-pearl.vercel.app';
   try {
     await fetch(`https://formsubmit.co/ajax/${SUPER_ADMIN_EMAIL}`, {
       method: 'POST',
@@ -184,17 +209,20 @@ export async function sendPreRegistrationEmailToAdmin(user: {
         Email_Docente: user.email,
         Telefone_WhatsApp: user.phone || 'Não informado',
         Area_Departamento: user.department || 'Docente',
-        Status_Inicial: 'PENDENTE DE APROVAÇÃO (Edição Bloqueada)',
+        Status_Inicial: 'PENDENTE DE APROVAÇÃO',
         Painel_Aprovacao: `${appUrl}/admin`,
       }),
     });
   } catch (e) {
-    console.warn('Aviso: Envio automático de e-mail via webhook indisponível, fallback mailto habilitado.', e);
+    console.warn(
+      'Aviso: Envio automático de e-mail via webhook indisponível, fallback mailto habilitado.',
+      e
+    );
   }
 }
 
 /**
- * Gera link mailto de pré-cadastro para o Administrador Único.
+ * Gera link mailto de pré-cadastro para o Super Admin.
  */
 export function buildPreRegistrationMailtoForAdmin(user: {
   name?: string;
@@ -202,8 +230,11 @@ export function buildPreRegistrationMailtoForAdmin(user: {
   phone?: string;
   department?: string;
 }) {
-  const appUrl = typeof window !== 'undefined' ? window.location.origin : 'https://pe-generator-a7f2f.web.app';
-  const subject = encodeURIComponent(`[PE Generator] Solicitação de Aprovação de Pré-Cadastro - ${user.name || user.email}`);
+  const appUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://pe-generator-pearl.vercel.app';
+  const subject = encodeURIComponent(
+    `[PE Generator] Solicitação de Aprovação de Pré-Cadastro - ${user.name || user.email}`
+  );
   const body = encodeURIComponent(
     `Olá Wellington,\n\nRealizei meu pré-cadastro no PE Generator e solicito a aprovação do meu acesso:\n\n` +
       `• Nome: ${user.name || '-'}\n` +
@@ -216,29 +247,74 @@ export function buildPreRegistrationMailtoForAdmin(user: {
 }
 
 /**
- * Atualiza status de aprovação (pending / approved / blocked) e autorização de edição (canEdit).
+ * Atualiza status de aprovação (pending / approved / suspended / blocked) e metadados de suspensão.
  */
 export async function updateUserPermissions(
   uid: string,
-  updates: { status?: 'pending' | 'approved' | 'blocked'; canEdit?: boolean }
+  updates: {
+    status?: UserApprovalStatus;
+    canEdit?: boolean;
+    suspensionReason?: string;
+    suspendedAt?: string;
+    lastIncidentId?: string;
+  }
 ) {
   if (!db) return;
+  const now = new Date().toISOString();
   const payload: Record<string, unknown> = {
     ...updates,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
   };
   if (updates.status === 'approved') {
-    payload.approvedAt = new Date().toISOString();
+    payload.approvedAt = now;
+    payload.canEdit = updates.canEdit ?? true;
+    payload.suspensionReason = '';
+    payload.suspendedAt = '';
+  }
+  if (updates.status === 'suspended' && !updates.suspendedAt) {
+    payload.suspendedAt = now;
+    payload.canEdit = false;
+  }
+  if (updates.status === 'blocked') {
+    payload.canEdit = false;
   }
   await setDoc(doc(db, 'users', uid), payload, { merge: true });
 }
 
-export async function updateUserRole(uid: string, role: 'admin' | 'user') {
-  void role;
+/**
+ * Promove um usuário a Administrador Delegado ou rebaixa para Docente.
+ * Ação exclusiva do Super Admin (wellington.norberto91@gmail.com).
+ */
+export async function updateUserRole(
+  uid: string,
+  role: UserRole,
+  targetEmail?: string,
+  actorEmail?: string | null
+) {
+  const effectiveActor = actorEmail ?? auth?.currentUser?.email;
+  if (!isSuperAdminEmail(effectiveActor)) {
+    throw new Error('Somente o Super Admin pode promover ou rebaixar Administradores.');
+  }
+  if (isSuperAdminEmail(targetEmail)) {
+    throw new Error('O Super Admin principal é imutável e não pode ter o papel alterado.');
+  }
   if (!db) return;
-  // Bloqueia promoção de qualquer outro usuário para admin
-  await setDoc(doc(db, 'users', uid), { role: 'user' }, { merge: true });
-  await setDoc(doc(db, 'roles', uid), { isAdmin: false }, { merge: true });
+
+  const now = new Date().toISOString();
+  const userUpdate: Record<string, unknown> = {
+    role,
+    canEdit: true,
+    updatedAt: now,
+  };
+  if (role === 'admin') {
+    userUpdate.status = 'approved';
+    userUpdate.approvedAt = now;
+    userUpdate.suspensionReason = '';
+    userUpdate.suspendedAt = '';
+  }
+
+  await setDoc(doc(db, 'users', uid), userUpdate, { merge: true });
+  await setDoc(doc(db, 'roles', uid), { isAdmin: role === 'admin' }, { merge: true });
 }
 
 export async function deleteUser(uid: string) {
@@ -260,15 +336,17 @@ export async function deleteUser(uid: string) {
  * Constrói links de aviso de aprovação para múltiplas plataformas (WhatsApp, SMS, E-mail, Telefone).
  */
 export function buildApprovalNotificationChannels(user: ManagedUser) {
-  const appUrl = typeof window !== 'undefined' ? window.location.origin : 'https://pe-generator-a7f2f.web.app';
-  const editText = user.canEdit
-    ? 'Criação e Edição Autorizadas pelo Administrador'
-    : 'Visualização e Criação (Edição sob autorização do Administrador)';
+  const appUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://pe-generator-pearl.vercel.app';
+  const roleText =
+    user.role === 'admin'
+      ? 'Administrador Delegado (Visualização e Edição Global + Gestão Docente)'
+      : 'Docente Aprovado (Criação, Edição e Exclusão dos próprios Planos, Turmas e Cronogramas)';
 
   const message =
-    `Olá ${user.name || user.email}! Seu cadastro no *PE Generator (SENAI)* foi *APROVADO* pelo Administrador (${SUPER_ADMIN_EMAIL}).\n\n` +
+    `Olá ${user.name || user.email}! Seu cadastro no *PE Generator (SENAI)* foi *APROVADO* pela Administração (${SUPER_ADMIN_EMAIL}).\n\n` +
     `• E-mail de acesso: ${user.email}\n` +
-    `• Permissão: ${editText}\n` +
+    `• Perfil: ${roleText}\n` +
     `• Acesse agora em: ${appUrl}/login`;
 
   const rawDigits = (user.phone || '').replace(/\D/g, '');

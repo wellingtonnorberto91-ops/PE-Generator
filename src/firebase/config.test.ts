@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { isAdmin, syncRolesToFirestore, SUPER_ADMIN_EMAIL } from './config';
 import { getDoc, setDoc } from 'firebase/firestore';
 
-// Mock firebase functions
 vi.mock('firebase/app', () => ({
   initializeApp: vi.fn(),
   getApps: vi.fn(() => []),
@@ -35,39 +34,44 @@ vi.mock('firebase/firestore', async (importOriginal) => {
   };
 });
 
-describe('Firebase Auth Admin Helpers', () => {
+describe('Firebase Auth Multi-Admin Helpers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   describe('isAdmin', () => {
-    it('returns true if the user role is admin and matches super admin email', async () => {
-      vi.mocked(getDoc).mockResolvedValueOnce({
-        exists: () => true,
-        data: () => ({ role: 'admin', email: SUPER_ADMIN_EMAIL }),
-      } as any);
-
-      const result = await isAdmin('admin-uid');
+    it('returns true for Super Admin email immediately', async () => {
+      const result = await isAdmin('super-uid', SUPER_ADMIN_EMAIL);
       expect(result).toBe(true);
     });
 
-    it('returns false if role is admin but email is not super admin', async () => {
+    it('returns true for an approved delegated Admin promoted by Super Admin', async () => {
       vi.mocked(getDoc).mockResolvedValueOnce({
         exists: () => true,
-        data: () => ({ role: 'admin', email: 'docente@senai.br' }),
+        data: () => ({ role: 'admin', status: 'approved', email: 'coord@senai.br' }),
       } as any);
 
-      const result = await isAdmin('fake-admin-uid');
+      const result = await isAdmin('delegated-admin-uid', 'coord@senai.br');
+      expect(result).toBe(true);
+    });
+
+    it('returns false if a delegated Admin is suspended or blocked', async () => {
+      vi.mocked(getDoc).mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ role: 'admin', status: 'suspended', email: 'coord@senai.br' }),
+      } as any);
+
+      const result = await isAdmin('suspended-admin-uid', 'coord@senai.br');
       expect(result).toBe(false);
     });
 
-    it('returns false if the user role is not admin', async () => {
+    it('returns false if the user role is standard user', async () => {
       vi.mocked(getDoc).mockResolvedValueOnce({
         exists: () => true,
-        data: () => ({ role: 'user' }),
+        data: () => ({ role: 'user', status: 'approved', email: 'docente@senai.br' }),
       } as any);
 
-      const result = await isAdmin('user-uid');
+      const result = await isAdmin('user-uid', 'docente@senai.br');
       expect(result).toBe(false);
     });
 
@@ -82,12 +86,12 @@ describe('Firebase Auth Admin Helpers', () => {
   });
 
   describe('syncRolesToFirestore', () => {
-    it('saves user role to firestore properly', async () => {
-      vi.mocked(setDoc).mockResolvedValueOnce(undefined as any);
+    it('saves user role to both users and roles collections', async () => {
+      vi.mocked(setDoc).mockResolvedValue(undefined as any);
 
       await syncRolesToFirestore('test-uid', true);
 
-      expect(setDoc).toHaveBeenCalled();
+      expect(setDoc).toHaveBeenCalledTimes(2);
     });
   });
 });

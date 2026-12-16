@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { db, isFirestoreReady, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { db, isFirestoreReady, canUserEditPlan } from '../firebase/config';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
 import { fetchScopedDocs } from '../services/firestoreAccess';
+import { enforceContentSafety } from '../services/contentModeration';
 import { showToast } from '../components/ui/toastBus';
 import { calculateEndDate, calculateDetailedSchedule, type DetailedScheduleResult } from '../features/calendar/engine';
 import { organizeKnowledgePrecedence } from '../features/ai-core/gemini';
@@ -63,6 +64,8 @@ export function ClassEditor() {
   const navigate = useNavigate();
   const access = useAuthAccess();
   const [planEditAuthorized, setPlanEditAuthorized] = useState(false);
+  const [planCreatedByUid, setPlanCreatedByUid] = useState<string | undefined>(undefined);
+  const [planCreatedByEmail, setPlanCreatedByEmail] = useState<string | undefined>(undefined);
   
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -238,8 +241,14 @@ export function ClassEditor() {
         const docRef = doc(db, 'teaching_plans', id);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
-          const data = docSnap.data() as TeachingPlan & { editAuthorized?: boolean };
+          const data = docSnap.data() as TeachingPlan & {
+            editAuthorized?: boolean;
+            createdByUid?: string;
+            createdByEmail?: string;
+          };
           setPlanEditAuthorized(Boolean(data.editAuthorized));
+          setPlanCreatedByUid(data.createdByUid);
+          setPlanCreatedByEmail(data.createdByEmail);
           setName(data.name || '');
           setStartDate(data.startDate || '');
           setHoursPerDay(data.hoursPerDay || 4);
@@ -374,12 +383,43 @@ export function ClassEditor() {
   // Save teaching plan to database
   const handleSave = async () => {
     if (!id) return;
-    if (!canUserEditPlan({ editAuthorized: planEditAuthorized }, access)) {
-      showToast(`Edição bloqueada: solicite autorização ao Administrador (${SUPER_ADMIN_EMAIL}).`, 'error');
+    if (
+      !canUserEditPlan(
+        {
+          createdByUid: planCreatedByUid,
+          createdByEmail: planCreatedByEmail,
+          editAuthorized: planEditAuthorized,
+        },
+        access
+      )
+    ) {
+      showToast('Edição bloqueada: você só pode editar turmas criadas por você.', 'error');
       return;
     }
     if (!name.trim()) {
       showToast('Por favor, preencha o nome da turma.', 'error');
+      return;
+    }
+
+    const safetyCheck = await enforceContentSafety({
+      payload: { name, modules, msep, scheduleOverrides },
+      source: 'Editor de Turmas (ClassEditor)',
+      access: {
+        uid: access.uid,
+        email: access.email,
+        name: access.profile?.name,
+        isAdmin: access.isAdmin,
+        isSuperAdmin: access.isSuperAdmin,
+      },
+    });
+    if (!safetyCheck.allowed) {
+      showToast(
+        safetyCheck.suspended
+          ? 'Conteúdo malicioso detectado pela Sentinela. Seu perfil foi suspenso para análise do Admin.'
+          : `Conteúdo bloqueado pela Sentinela: ${safetyCheck.finding.reason}`,
+        'error'
+      );
+      if (safetyCheck.suspended) navigate('/login', { replace: true });
       return;
     }
     if (!startDate) {

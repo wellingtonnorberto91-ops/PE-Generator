@@ -6,8 +6,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Administrador Único do sistema: wellington.norberto91@gmail.com
-    function isSoleAdmin() {
+    // Super Admin imutável do sistema: wellington.norberto91@gmail.com
+    function isSuperAdmin() {
       return isAuthenticated() && (
         request.auth.token.email == 'wellington.norberto91@gmail.com' ||
         request.auth.token.email == 'Wellington.norberto91@gmail.com' ||
@@ -19,16 +19,22 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    function isApprovedUser() {
-      return isSoleAdmin() || (
+    // Super Admin OU Admin Delegado (promovido pelo Super Admin e com status approved)
+    function isAdmin() {
+      return isSuperAdmin() || (
         isAuthenticated() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        userDoc().role == 'admin' &&
         userDoc().status == 'approved'
       );
     }
 
-    function hasUserEditPermission() {
-      return isSoleAdmin() || (isApprovedUser() && userDoc().canEdit == true);
+    function isApprovedUser() {
+      return isAdmin() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        userDoc().status == 'approved'
+      );
     }
 
     function isOwner(data) {
@@ -44,109 +50,144 @@ service cloud.firestore {
         request.resource.data.createdByUid == resource.data.createdByUid;
     }
 
-    // Governança Global do Sistema e da IA (Leitura para autenticados, escrita exclusiva do Admin Único)
-    match /system_config/{docId} {
-      allow read: if isAuthenticated();
-      allow write: if isSoleAdmin();
+    function targetIsSuperAdmin(data) {
+      return data.email == 'wellington.norberto91@gmail.com' ||
+        data.email == 'Wellington.norberto91@gmail.com';
     }
 
-    // Coleção de Usuários e Pré-Cadastros
+    // Governança Global do Sistema e da IA (Leitura para autenticados, escrita para Admins)
+    match /system_config/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Central de Incidentes de Segurança (Sentinela de Conteúdo Malicioso)
+    match /security_incidents/{incidentId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if isAuthenticated() &&
+        request.resource.data.userUid == request.auth.uid &&
+        request.resource.data.status == 'open';
+    }
+
+    // Coleção de Usuários, Pré-Cadastros e Delegação de Admin
     match /users/{uid} {
-      allow read: if isSoleAdmin() || (isAuthenticated() && request.auth.uid == uid);
-      allow create: if isSoleAdmin() || (
+      allow read: if isAdmin() || (isAuthenticated() && request.auth.uid == uid);
+
+      allow create: if isSuperAdmin() || (
+        isAdmin() &&
+        request.resource.data.role == 'user'
+      ) || (
         isAuthenticated() &&
         request.auth.uid == uid &&
         request.resource.data.role == 'user' &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.canEdit == false
+        request.resource.data.status == 'pending'
       );
-      allow update, delete: if isSoleAdmin();
+
+      allow update: if
+        // Super Admin pode promover/rebaixar qualquer usuário (sem rebaixar a si mesmo)
+        (isSuperAdmin() && (!targetIsSuperAdmin(resource.data) || (request.resource.data.role == 'admin' && request.resource.data.status == 'approved'))) ||
+        // Admin Delegado pode gerenciar somente usuários comuns (não altera outros admins nem promove a admin)
+        (isAdmin() &&
+          resource.data.role != 'admin' &&
+          !targetIsSuperAdmin(resource.data) &&
+          request.resource.data.role == 'user'
+        ) ||
+        // Auto-suspensão de segurança acionada pela Sentinela (usuário só pode se rebaixar para 'suspended', jamais aprovar ou mudar role)
+        (isAuthenticated() &&
+          request.auth.uid == uid &&
+          !targetIsSuperAdmin(resource.data) &&
+          request.resource.data.status == 'suspended' &&
+          request.resource.data.role == resource.data.role
+        );
+
+      allow delete: if
+        (isSuperAdmin() && !targetIsSuperAdmin(resource.data)) ||
+        (isAdmin() && resource.data.role != 'admin' && !targetIsSuperAdmin(resource.data));
     }
 
     match /roles/{uid} {
-      allow read: if isSoleAdmin() || (isAuthenticated() && request.auth.uid == uid);
-      allow create: if isSoleAdmin() || (
+      allow read: if isAdmin() || (isAuthenticated() && request.auth.uid == uid);
+      allow create: if isSuperAdmin() || (
+        isAdmin() && request.resource.data.isAdmin == false
+      ) || (
         isAuthenticated() &&
         request.auth.uid == uid &&
         request.resource.data.isAdmin == false
       );
-      allow update, delete: if isSoleAdmin();
+      allow update, delete: if isSuperAdmin() || (
+        isAdmin() && resource.data.isAdmin == false && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false)
+      );
     }
 
-    // Turmas e Planos de Curso (Isolados por proprietário; edição exige autorização do Admin)
+    // Turmas e Planos de Curso: Docente cria/edita/exclui os próprios; Admin vê/edita/exclui tudo
     match /teaching_plans/{planId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (
-        isApprovedUser() &&
-        isOwner(resource.data) &&
-        keepsSameOwner() &&
-        (hasUserEditPermission() || resource.data.editAuthorized == true)
-      );
-      allow delete: if isSoleAdmin();
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
 
     // Alunos matriculados nas turmas do docente
     match /students/{studentId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
-      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
 
     // Dossiês digitais individuais
     match /dossiers/{studentId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
-      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
 
     // Matrizes formativas e planos de ensino MSEP
     match /assessments_formativa/{docId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
-      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
 
     // Painel de atividades, entregas, notas e pareceres IA
     match /evaluation_data/{docId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
-      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
 
     // Registros de frequência e chamada inteligente por QR Code
     match /attendance_records/{docId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
-      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
 
     // Calendário escolar (feriados/recessos) e notas do docente
     match /calendars/{docId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
-      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
 
     match /calendar_notes/{docId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
-      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
 
     // Biblioteca de rubricas reutilizáveis do docente
     match /reusable_rubrics/{docId} {
-      allow read: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
-      allow create: if isSoleAdmin() || (isApprovedUser() && isCreatingOwnResource());
-      allow update: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
-      allow delete: if isSoleAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow read: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
+      allow create: if isAdmin() || (isApprovedUser() && isCreatingOwnResource());
+      allow update: if isAdmin() || (isApprovedUser() && isOwner(resource.data) && keepsSameOwner());
+      allow delete: if isAdmin() || (isApprovedUser() && isOwner(resource.data));
     }
   }
 }

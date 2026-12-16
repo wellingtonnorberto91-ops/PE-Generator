@@ -5,15 +5,17 @@ import { auth, hasValidConfig, SUPER_ADMIN_EMAIL } from '../../firebase/config';
 import { signOut } from 'firebase/auth';
 import { useAuthAccess } from '../../hooks/useAdmin';
 import { subscribeToActiveModel, discoverAvailableGeminiModels, DEFAULT_PRIMARY_MODEL } from '../../features/ai-core/gemini';
+import { subscribeToSecurityIncidents, SUSPENSION_NOTICE_STORAGE_KEY } from '../../services/contentModeration';
 
 export function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { isAdmin, profile, loading, canEdit, email } = useAuthAccess();
+  const { isAdmin, isSuperAdmin, profile, loading, email } = useAuthAccess();
   const [isEvaluationOpen, setIsEvaluationOpen] = useState(location.pathname.startsWith('/evaluation'));
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [activeAiModel, setActiveAiModel] = useState(DEFAULT_PRIMARY_MODEL);
+  const [openIncidentsCount, setOpenIncidentsCount] = useState(0);
   const effectiveEvaluationOpen = isEvaluationOpen || location.pathname.startsWith('/evaluation');
 
   useEffect(() => {
@@ -21,6 +23,35 @@ export function AppLayout() {
     discoverAvailableGeminiModels(false).catch(() => {});
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const unsub = subscribeToSecurityIncidents((incidents) => {
+      setOpenIncidentsCount(incidents.filter((i) => i.status === 'open').length);
+    });
+    return () => unsub();
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!profile || isAdmin || profile.status !== 'suspended') return;
+    try {
+      window.sessionStorage.setItem(
+        SUSPENSION_NOTICE_STORAGE_KEY,
+        JSON.stringify({
+          email: profile.email,
+          reason:
+            profile.suspensionReason ||
+            'Conta suspensa pela Sentinela de Segurança para análise administrativa.',
+          suspendedAt: profile.suspendedAt || new Date().toISOString(),
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+    if (hasValidConfig && auth) {
+      signOut(auth).catch(() => {});
+    }
+  }, [profile, isAdmin]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -39,7 +70,13 @@ export function AppLayout() {
     );
   }
 
-  if (!profile || (!isAdmin && (profile.status === 'pending' || profile.status === 'blocked'))) {
+  if (
+    !profile ||
+    (!isAdmin &&
+      (profile.status === 'pending' ||
+        profile.status === 'blocked' ||
+        profile.status === 'suspended'))
+  ) {
     return <Navigate to="/login" replace />;
   }
 
@@ -81,12 +118,12 @@ export function AppLayout() {
         : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
     }`;
 
-  const displayName = profile?.name || (isAdmin ? 'Wellington Norberto' : (email ? email.split('@')[0] : 'Docente'));
-  const roleSubtitle = isAdmin
-    ? 'Diretoria Geral • Admin Único'
-    : canEdit
-    ? 'Docente • Edição Autorizada'
-    : 'Docente • Modo Leitura/Criação';
+  const displayName = profile?.name || (isAdmin ? 'Administrador' : (email ? email.split('@')[0] : 'Docente'));
+  const roleSubtitle = isSuperAdmin
+    ? 'Diretoria Geral • Super Admin'
+    : isAdmin
+      ? 'Coordenação • Admin Delegado'
+      : 'Docente • Próprios Registros';
 
   return (
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
@@ -205,11 +242,16 @@ export function AppLayout() {
                 )}
               </div>
 
-              {/* Exclusivo Administrador Único */}
+              {/* Administração & Sentinela de Segurança */}
               {isAdmin && (
                 <NavLink to="/admin" className={navItemClass}>
                   <AppIcon name="shield" className="text-[1.25rem]" />
-                  <span className="font-label-md truncate">Configurações &amp; Admin</span>
+                  <span className="font-label-md truncate flex-1">Configurações &amp; Admin</span>
+                  {openIncidentsCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-primary text-on-primary text-[10px] font-bold leading-none animate-pulse">
+                      {openIncidentsCount}
+                    </span>
+                  )}
                 </NavLink>
               )}
             </nav>
@@ -275,10 +317,18 @@ export function AppLayout() {
               type="button"
               onClick={() => navigate(isAdmin ? '/admin' : '/schedules')}
               className="relative p-2 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
-              title={isAdmin ? 'Verificar aprovações e alertas' : 'Verificar cronograma e chamadas'}
+              title={
+                isAdmin
+                  ? openIncidentsCount > 0
+                    ? `${openIncidentsCount} incidente(s) de segurança aguardando análise!`
+                    : 'Verificar aprovações e alertas'
+                  : 'Verificar cronograma e chamadas'
+              }
             >
               <AppIcon name="notifications" className="text-[1.25rem]" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-primary rounded-full ring-2 ring-surface-container-lowest"></span>
+              {(!isAdmin || openIncidentsCount > 0) && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-primary rounded-full ring-2 ring-surface-container-lowest"></span>
+              )}
             </button>
 
             <div className="h-8 w-px bg-outline-variant/30"></div>
@@ -319,7 +369,7 @@ export function AppLayout() {
               PE Generator • Educação Profissional por Competências
             </span>
             <span className="text-xs text-outline">•</span>
-            <span className="font-body-sm">Admin Único: {SUPER_ADMIN_EMAIL}</span>
+            <span className="font-body-sm">Super Admin: {SUPER_ADMIN_EMAIL}</span>
           </div>
           <div className="flex items-center gap-space-md">
             <span className="font-body-sm hidden md:inline">Sincronização Firestore em tempo real</span>

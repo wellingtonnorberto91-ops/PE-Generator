@@ -40,6 +40,14 @@
         { "fieldPath": "planId", "order": "ASCENDING" },
         { "fieldPath": "unitName", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "security_incidents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

@@ -65,7 +65,7 @@ if (!isTesting && (!auth || !db)) {
   const mockCurrentUser = {
     uid: "admin-wellington-uid",
     email: SUPER_ADMIN_EMAIL,
-    displayName: "Wellington Norberto (Admin Único)",
+    displayName: "Wellington Norberto (Super Admin)",
   };
   auth = {
     currentUser: mockCurrentUser,
@@ -94,7 +94,7 @@ if (!isTesting && (!auth || !db)) {
 }
 
 /**
- * Verifica se um e-mail corresponde ao Administrador Único do sistema.
+ * Verifica se um e-mail corresponde ao Super Admin imutável do sistema.
  */
 export function isSuperAdminEmail(email?: string | null): boolean {
   if (!email) return false;
@@ -102,7 +102,8 @@ export function isSuperAdminEmail(email?: string | null): boolean {
 }
 
 /**
- * Valida se o usuário atual é o Administrador Único (Wellington.norberto91@gmail.com).
+ * Valida se o usuário atual possui privilégios de Administrador
+ * (Super Admin imutável OU Admin Delegado aprovado pelo Super Admin).
  */
 export async function isAdmin(uid?: string, emailHint?: string | null): Promise<boolean> {
   const activeEmail = emailHint ?? auth?.currentUser?.email;
@@ -120,8 +121,8 @@ export async function isAdmin(uid?: string, emailHint?: string | null): Promise<
     const userDoc = await getDoc(doc(db, "users", uid));
     if (!userDoc.exists()) return false;
     const data = userDoc.data();
-    // Garantia estrita de Administrador Único: precisa ter o e-mail oficial do Super Admin
-    return isSuperAdminEmail(data?.email) && data?.role === "admin";
+    const isApproved = !data?.status || data?.status === "approved";
+    return data?.role === "admin" && isApproved;
   } catch (e) {
     console.error("Erro ao verificar role admin", e);
     return false;
@@ -129,12 +130,16 @@ export async function isAdmin(uid?: string, emailHint?: string | null): Promise<
 }
 
 /**
- * Obtém o perfil completo de acesso do usuário (papel, status de aprovação e permissão de edição).
+ * Obtém o perfil completo de acesso do usuário (papel, status de aprovação, delegação admin e suspensão).
  */
-export async function getUserAccessProfile(user: { uid: string; email?: string | null; displayName?: string | null }): Promise<UserAccessProfile> {
+export async function getUserAccessProfile(user: {
+  uid: string;
+  email?: string | null;
+  displayName?: string | null;
+}): Promise<UserAccessProfile> {
   const email = (user.email || "").trim();
 
-  // Administrador Único sempre tem acesso total e aprovado
+  // Super Admin sempre tem acesso total, aprovado e imutável
   if (isSuperAdminEmail(email)) {
     const adminProfile: UserAccessProfile = {
       uid: user.uid,
@@ -143,6 +148,7 @@ export async function getUserAccessProfile(user: { uid: string; email?: string |
       role: "admin",
       status: "approved",
       canEdit: true,
+      isSuperAdmin: true,
     };
     if (db) {
       try {
@@ -154,6 +160,7 @@ export async function getUserAccessProfile(user: { uid: string; email?: string |
             role: "admin",
             status: "approved",
             canEdit: true,
+            isSuperAdmin: true,
             updatedAt: new Date().toISOString(),
           },
           { merge: true }
@@ -173,7 +180,8 @@ export async function getUserAccessProfile(user: { uid: string; email?: string |
       name: user.displayName || email.split("@")[0],
       role: "user",
       status: "approved",
-      canEdit: false,
+      canEdit: true,
+      isSuperAdmin: false,
     };
   }
 
@@ -181,17 +189,23 @@ export async function getUserAccessProfile(user: { uid: string; email?: string |
     const snap = await getDoc(doc(db, "users", user.uid));
     if (snap.exists()) {
       const data = snap.data();
+      const status = (data.status || "pending") as UserAccessProfile["status"];
+      const role = data.role === "admin" && status === "approved" ? "admin" : (data.role === "admin" ? "admin" : "user");
       return {
         uid: user.uid,
         email: data.email || email,
         name: data.name || user.displayName || email.split("@")[0],
         phone: data.phone || "",
         department: data.department || "",
-        role: "user", // Nunca permite outro admin
-        status: data.status || "pending",
-        canEdit: Boolean(data.canEdit),
+        role,
+        status,
+        canEdit: role === "admin" || status === "approved" || Boolean(data.canEdit),
+        isSuperAdmin: false,
         createdAt: data.createdAt,
         approvedAt: data.approvedAt,
+        suspendedAt: data.suspendedAt,
+        suspensionReason: data.suspensionReason,
+        lastIncidentId: data.lastIncidentId,
       };
     }
   } catch (e) {
@@ -205,6 +219,7 @@ export async function getUserAccessProfile(user: { uid: string; email?: string |
     role: "user",
     status: "pending",
     canEdit: false,
+    isSuperAdmin: false,
   };
 }
 
@@ -216,6 +231,7 @@ export async function syncRolesToFirestore(uid: string, adminFlag: boolean) {
   if (!db) return;
   try {
     await setDoc(doc(db, "users", uid), { role: adminFlag ? "admin" : "user" }, { merge: true });
+    await setDoc(doc(db, "roles", uid), { isAdmin: adminFlag }, { merge: true });
   } catch (e) {
     console.error("Erro ao sincronizar role no Firestore", e);
   }
@@ -223,8 +239,8 @@ export async function syncRolesToFirestore(uid: string, adminFlag: boolean) {
 
 /**
  * Regra de visibilidade:
- * - O Administrador Único (Wellington.norberto91@gmail.com) vê todas as turmas/planos.
- * - O Docente vê as turmas criadas por ele mesmo e as turmas legadas (sem dono atribuído).
+ * - Administradores (Super Admin e Admins Delegados) veem todas as turmas/planos.
+ * - O Docente vê somente os registros criados por ele mesmo (e registros legados sem dono).
  */
 export function canUserViewPlan(
   plan: { createdByUid?: string; createdByEmail?: string },
@@ -244,15 +260,25 @@ export function canUserViewPlan(
 }
 
 /**
- * Regra de edição:
- * - O Administrador Único sempre pode editar.
- * - O Docente só pode editar se tiver autorização do Administrador (no perfil do usuário ou na turma).
+ * Regra de edição e exclusão:
+ * - Administradores (Super Admin e Admins Delegados) podem editar e excluir tudo.
+ * - Usuários comuns (docentes aprovados) podem criar, editar e excluir SOMENTE os registros criados por eles.
  */
 export function canUserEditPlan(
-  plan: { editAuthorized?: boolean } | null | undefined,
-  access: { isAdmin: boolean; canEdit: boolean; email?: string }
+  plan: { createdByUid?: string; createdByEmail?: string; editAuthorized?: boolean } | null | undefined,
+  access: { isAdmin: boolean; uid?: string; canEdit?: boolean; email?: string }
 ): boolean {
   if (access.isAdmin || isSuperAdminEmail(access.email)) return true;
-  return Boolean(access.canEdit || plan?.editAuthorized);
-}
+  if (!plan) return true;
 
+  if (plan.createdByUid) {
+    return Boolean(access.uid && plan.createdByUid === access.uid);
+  }
+
+  if (plan.createdByEmail) {
+    return Boolean(access.email && plan.createdByEmail.toLowerCase() === access.email.toLowerCase());
+  }
+
+  // Registros legados sem proprietário atribuído exigem autorização explícita
+  return Boolean(plan.editAuthorized);
+}

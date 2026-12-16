@@ -1,6 +1,6 @@
 import { AppIcon } from '../components/ui/AppIcon';
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { db, isFirestoreReady, canUserViewPlan, canUserEditPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
+import { db, isFirestoreReady, canUserViewPlan, canUserEditPlan } from '../firebase/config';
 import { orderBy, where, doc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
 import { useAuthAccess } from '../hooks/useAdmin';
 import { calculateDetailedSchedule } from '../utils/scheduleEngine';
@@ -163,7 +163,7 @@ export function Schedules() {
   const handleSaveOverride = async () => {
     if (!selectedPlan || !activeOverrideDate) return;
     if (!canUserEditPlan(selectedPlan, access)) {
-      showToast(`Edição bloqueada: solicite autorização ao Administrador (${SUPER_ADMIN_EMAIL}).`, 'error');
+      showToast('Edição bloqueada: você só pode editar cronogramas de turmas criadas por você.', 'error');
       return;
     }
     setSavingOverride(true);
