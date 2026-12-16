@@ -8,13 +8,40 @@ import {
   SUPER_ADMIN_EMAIL,
   hasValidConfig,
 } from '../firebase/config';
-import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'firebase/auth';
 import {
   registerPreSignupUser,
   buildPreRegistrationMailtoForAdmin,
   sendPreRegistrationEmailToAdmin,
 } from '../services/roleService';
 import { showToast } from '../components/ui/toastBus';
+
+function formatFirebaseAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+      return 'E-mail ou senha incorretos. Clique em "Esqueci minha senha" para redefinir.';
+    case 'auth/user-not-found':
+      return 'Nenhuma conta encontrada para este e-mail. Use "Pré-Cadastro Docente" para criar seu acesso.';
+    case 'auth/invalid-email':
+      return 'Formato de e-mail inválido.';
+    case 'auth/too-many-requests':
+      return 'Muitas tentativas seguidas. Aguarde alguns minutos ou clique em "Esqueci minha senha".';
+    case 'auth/user-disabled':
+      return `Esta conta foi desativada. Contate o Administrador (${SUPER_ADMIN_EMAIL}).`;
+    case 'auth/operation-not-allowed':
+      return 'Login por e-mail/senha não está ativado no Firebase Authentication.';
+    case 'auth/network-request-failed':
+      return 'Falha de conexão com o servidor. Verifique sua internet e tente novamente.';
+    default:
+      return 'Credenciais inválidas ou erro no servidor. Verifique e-mail/senha ou redefina sua senha.';
+  }
+}
 
 export function Login() {
   const [mode, setMode] = useState<'login' | 'signup' | 'pending'>('login');
@@ -24,7 +51,9 @@ export function Login() {
   const [phone, setPhone] = useState('');
   const [department, setDepartment] = useState('');
   const [error, setError] = useState('');
+  const [resetMessage, setResetMessage] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
 
   const [pendingUser, setPendingUser] = useState<{
     name?: string;
@@ -38,6 +67,7 @@ export function Login() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setResetMessage('');
     setLoading(true);
 
     try {
@@ -84,10 +114,36 @@ export function Login() {
       showToast(`Bem-vindo(a), ${profile.name || profile.email}!`, 'success');
       navigate('/');
     } catch (err) {
-      setError('Credenciais inválidas ou erro no servidor.');
+      setError(formatFirebaseAuthError(err));
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setError('');
+    setResetMessage('');
+    const cleanEmail = email.trim();
+
+    if (!cleanEmail) {
+      setError('Digite seu e-mail institucional acima e clique novamente em "Esqueci minha senha".');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      if (hasValidConfig && auth) {
+        await sendPasswordResetEmail(auth, cleanEmail);
+      }
+      const msg = `E-mail de redefinição enviado para ${cleanEmail}. Verifique sua caixa de entrada e a pasta de spam.`;
+      setResetMessage(msg);
+      showToast('Link de redefinição de senha enviado!', 'success');
+    } catch (err) {
+      setError(formatFirebaseAuthError(err));
+      console.error(err);
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -211,6 +267,7 @@ export function Login() {
                 onClick={() => {
                   setMode('login');
                   setError('');
+                  setResetMessage('');
                 }}
                 className={`py-2 font-label-md rounded-md transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   mode === 'login'
@@ -226,6 +283,7 @@ export function Login() {
                 onClick={() => {
                   setMode('signup');
                   setError('');
+                  setResetMessage('');
                 }}
                 className={`py-2 font-label-md rounded-md transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   mode === 'signup'
@@ -243,6 +301,13 @@ export function Login() {
             <div className="bg-error-container text-on-error-container p-3 rounded-lg font-body-sm text-center mb-5 flex items-center justify-center gap-2 font-semibold">
               <AppIcon name="error" className="text-[1.1rem]" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {resetMessage && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 p-3 rounded-lg font-body-sm text-center mb-5 flex items-center justify-center gap-2 font-semibold">
+              <AppIcon name="task_alt" className="text-[1.1rem] text-emerald-700" />
+              <span>{resetMessage}</span>
             </div>
           )}
 
@@ -270,9 +335,19 @@ export function Login() {
               </div>
 
               <div>
-                <label className="block font-label-sm text-secondary uppercase tracking-wider mb-1">
-                  Senha de Acesso
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-label-sm text-secondary uppercase tracking-wider">
+                    Senha de Acesso
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handlePasswordReset}
+                    disabled={resetLoading || loading}
+                    className="font-label-sm text-primary hover:underline font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {resetLoading ? 'Enviando link...' : 'Esqueci minha senha'}
+                  </button>
+                </div>
                 <input
                   type="password"
                   required
