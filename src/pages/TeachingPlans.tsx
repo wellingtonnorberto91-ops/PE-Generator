@@ -1,4 +1,5 @@
 import { AppIcon } from '../components/ui/AppIcon';
+import { HelpTooltip } from '../components/ui/HelpTooltip';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { canUserViewPlan, SUPER_ADMIN_EMAIL } from '../firebase/config';
@@ -93,22 +94,34 @@ export function TeachingPlans() {
         </div>
 
         <div className="flex items-center gap-space-sm shrink-0">
-          <button
-            type="button"
-            onClick={() => navigate('/schedules')}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md transition-colors shadow-sm cursor-pointer"
+          <HelpTooltip
+            placement="bottom"
+            title="Ver Cronogramas de Aulas"
+            description="Abre a distribuição aula a aula calculada automaticamente com base na carga horária de cada unidade curricular e nos feriados."
           >
-            <AppIcon name="event_note" className="text-tertiary text-[1.125rem]" />
-            <span>Ver Cronogramas Gantt</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/classes')}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md font-bold transition-all shadow-md cursor-pointer"
+            <button
+              type="button"
+              onClick={() => navigate('/schedules')}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md transition-colors shadow-sm cursor-pointer"
+            >
+              <AppIcon name="event_note" className="text-tertiary text-[1.125rem]" />
+              <span>Ver Cronogramas Gantt</span>
+            </button>
+          </HelpTooltip>
+          <HelpTooltip
+            placement="bottom"
+            title="Criar Nova Turma"
+            description="Leva você à tela de Turmas & Matrículas para fazer o upload do Plano de Curso e gerar automaticamente os módulos."
           >
-            <AppIcon name="add_circle" className="text-[1.125rem]" />
-            <span>+ Nova Turma</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => navigate('/classes')}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md font-bold transition-all shadow-md cursor-pointer"
+            >
+              <AppIcon name="add_circle" className="text-[1.125rem]" />
+              <span>+ Nova Turma</span>
+            </button>
+          </HelpTooltip>
         </div>
       </section>
 

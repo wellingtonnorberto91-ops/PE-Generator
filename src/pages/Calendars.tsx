@@ -1,4 +1,5 @@
 import { AppIcon } from '../components/ui/AppIcon';
+import { HelpTooltip } from '../components/ui/HelpTooltip';
 import { useState, useEffect, useCallback } from 'react';
 import { Dropzone } from '../components/ui/Dropzone';
 import { extractDataFromFile } from '../features/ai-core/gemini';
@@ -628,7 +629,13 @@ export function Calendars() {
         
         <h2 className="text-base font-bold text-on-surface mb-4 flex items-center gap-2 uppercase tracking-wider">
           <CalendarIcon size={18} className="text-primary" />
-          Importação Inteligente de Calendário
+          Upload do Calendário Escolar (PDF / Excel / CSV)
+          <HelpTooltip
+            placement="right"
+            title="Onde enviar o Calendário Escolar"
+            description="Arraste aqui o PDF ou planilha do Calendário Escolar oficial. A IA lê automaticamente feriados e recessos e bloqueia essas datas nos cronogramas das suas turmas."
+            tip="Você também pode clicar diretamente em qualquer dia do calendário acima para adicionar feriados ou anotações manualmente."
+          />
         </h2>
         
         {loading ? (

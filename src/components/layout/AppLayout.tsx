@@ -1,4 +1,5 @@
 import { AppIcon } from '../ui/AppIcon';
+import { HelpTooltip } from '../ui/HelpTooltip';
 import { useState, useEffect } from 'react';
 import { Outlet, Navigate, useNavigate, NavLink, useLocation } from 'react-router-dom';
 import { auth, hasValidConfig, SUPER_ADMIN_EMAIL } from '../../firebase/config';
@@ -169,74 +170,153 @@ export function AppLayout() {
           {/* Navigation Menu */}
           <div className="px-space-sm py-space-sm">
             <nav className="flex flex-col gap-1">
-              <NavLink to="/" className={navItemClass} end>
-                <AppIcon name="dashboard" className="text-[1.25rem]" />
-                <span className="font-label-md truncate">Visão Geral / Painel</span>
-              </NavLink>
+              <HelpTooltip
+                placement="right"
+                className="w-full"
+                title="Visão Geral / Painel"
+                description="Acompanhe em uma única tela suas turmas ativas, indicadores de proficiência, aulas próximas e atalhos rápidos do dia."
+                tip="Passe o mouse sobre qualquer menu ou botão do app para abrir orientações de uso."
+              >
+                <NavLink to="/" className={(p) => `w-full ${navItemClass(p)}`} end>
+                  <AppIcon name="dashboard" className="text-[1.25rem]" />
+                  <span className="font-label-md truncate">Visão Geral / Painel</span>
+                </NavLink>
+              </HelpTooltip>
 
-              <NavLink to="/classes" className={navItemClass}>
-                <AppIcon name="badge" className="text-[1.25rem]" />
-                <span className="font-label-md truncate">Turmas &amp; Matrículas</span>
-              </NavLink>
+              <HelpTooltip
+                placement="right"
+                className="w-full"
+                title="Turmas, Plano de Curso, Horários & Alunos"
+                description="Ponto de partida! Envie o Plano de Curso (PDF/DOCX/Excel), configure o horário de aulas (início, horas/dia e dias da semana) e cadastre ou importe os Alunos da turma."
+                tip="Cadastre primeiro o Calendário Escolar para que os feriados já entrem no cálculo das aulas."
+              >
+                <NavLink to="/classes" className={(p) => `w-full ${navItemClass(p)}`}>
+                  <AppIcon name="badge" className="text-[1.25rem]" />
+                  <span className="font-label-md truncate">Turmas &amp; Matrículas</span>
+                </NavLink>
+              </HelpTooltip>
 
-              <NavLink to="/units" className={navItemClass}>
-                <AppIcon name="account_tree" className="text-[1.25rem]" />
-                <span className="font-label-md truncate">Unidades Curriculares</span>
-              </NavLink>
+              <HelpTooltip
+                placement="right"
+                className="w-full"
+                title="Unidades Curriculares"
+                description="Consulte os módulos, carga horária, capacidades técnicas, socioemocionais e conhecimentos extraídos do Plano de Curso."
+              >
+                <NavLink to="/units" className={(p) => `w-full ${navItemClass(p)}`}>
+                  <AppIcon name="account_tree" className="text-[1.25rem]" />
+                  <span className="font-label-md truncate">Unidades Curriculares</span>
+                </NavLink>
+              </HelpTooltip>
 
-              <NavLink to="/teaching-plans" className={navItemClass}>
-                <AppIcon name="menu_book" className="text-[1.25rem]" />
-                <span className="font-label-md truncate">Planos de Ensino</span>
-              </NavLink>
+              <HelpTooltip
+                placement="right"
+                className="w-full"
+                title="Planos de Ensino"
+                description="Acesse, gere com IA e edite os Planos de Ensino de cada turma e módulo, com Situações de Aprendizagem, critérios, exportação Excel (.xlsx) e impressão A4."
+              >
+                <NavLink to="/teaching-plans" className={(p) => `w-full ${navItemClass(p)}`}>
+                  <AppIcon name="menu_book" className="text-[1.25rem]" />
+                  <span className="font-label-md truncate">Planos de Ensino</span>
+                </NavLink>
+              </HelpTooltip>
 
-              <NavLink to="/schedules" className={navItemClass}>
-                <AppIcon name="event_note" className="text-[1.25rem]" />
-                <span className="font-label-md truncate">Cronogramas &amp; Diário</span>
-              </NavLink>
+              <HelpTooltip
+                placement="right"
+                className="w-full"
+                title="Cronogramas & Diário de Classe"
+                description="Veja o cronograma aula a aula calculado automaticamente pela carga horária da turma, faça a Chamada Inteligente por QR Code e imprima em A4."
+              >
+                <NavLink to="/schedules" className={(p) => `w-full ${navItemClass(p)}`}>
+                  <AppIcon name="event_note" className="text-[1.25rem]" />
+                  <span className="font-label-md truncate">Cronogramas &amp; Diário</span>
+                </NavLink>
+              </HelpTooltip>
 
-              <NavLink to="/calendars" className={navItemClass}>
-                <AppIcon name="calendar_month" className="text-[1.25rem]" />
-                <span className="font-label-md truncate">Calendário Escolar</span>
-              </NavLink>
+              <HelpTooltip
+                placement="right"
+                className="w-full"
+                title="Calendário Escolar"
+                description="Faça upload do PDF/Excel do Calendário Escolar ou clique nos dias do mês para marcar feriados, recessos e observações."
+                tip="Todos os feriados cadastrados aqui são descontados automaticamente nos cronogramas das turmas."
+              >
+                <NavLink to="/calendars" className={(p) => `w-full ${navItemClass(p)}`}>
+                  <AppIcon name="calendar_month" className="text-[1.25rem]" />
+                  <span className="font-label-md truncate">Calendário Escolar</span>
+                </NavLink>
+              </HelpTooltip>
 
               {/* Desempenho & Avaliações Accordion */}
               <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => setIsEvaluationOpen((prev) => !prev)}
-                  className={`w-full flex items-center justify-between px-space-sm py-2 rounded-lg transition-all cursor-pointer ${
-                    location.pathname.startsWith('/evaluation')
-                      ? 'bg-primary-container text-on-primary-container font-semibold shadow-sm'
-                      : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
-                  }`}
+                <HelpTooltip
+                  placement="right"
+                  className="w-full"
+                  title="Desempenho & Avaliações"
+                  description="Crie e imprima atividades teóricas (provas, trabalhos, pesquisas) e práticas, faça upload opcional de entregas dos alunos, lance notas e acompanhe KPIs."
                 >
-                  <div className="flex items-center gap-space-sm min-w-0">
-                    <AppIcon name="analytics" className="text-[1.25rem]" />
-                    <span className="font-label-md truncate">Desempenho &amp; Avaliações</span>
-                  </div>
-                  <AppIcon name={effectiveEvaluationOpen ? 'expand_less' : 'expand_more'} className="text-[1rem]" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsEvaluationOpen((prev) => !prev)}
+                    className={`w-full flex items-center justify-between px-space-sm py-2 rounded-lg transition-all cursor-pointer ${
+                      location.pathname.startsWith('/evaluation')
+                        ? 'bg-primary-container text-on-primary-container font-semibold shadow-sm'
+                        : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
+                    }`}
+                  >
+                    <div className="flex items-center gap-space-sm min-w-0">
+                      <AppIcon name="analytics" className="text-[1.25rem]" />
+                      <span className="font-label-md truncate">Desempenho &amp; Avaliações</span>
+                    </div>
+                    <AppIcon name={effectiveEvaluationOpen ? 'expand_less' : 'expand_more'} className="text-[1rem]" />
+                  </button>
+                </HelpTooltip>
 
                 {effectiveEvaluationOpen && (
                   <div className="pl-7 pr-1 py-1 space-y-1 border-l border-outline-variant/40 ml-4">
                     {[
-                      { tab: 'atividades', label: 'Desafios Práticos' },
-                      { tab: 'lancamentos', label: 'Grade de Notas' },
-                      { tab: 'kpis', label: 'KPIs de Turma' },
-                      { tab: 'plano', label: 'Matriz Pedagógica' },
-                      { tab: 'scanner', label: 'Scanner IA' },
+                      {
+                        tab: 'atividades',
+                        label: 'Desafios & Atividades',
+                        desc: 'Crie ou gere com IA provas, trabalhos, pesquisas e desafios práticos, e imprima/baixe em A4.',
+                      },
+                      {
+                        tab: 'lancamentos',
+                        label: 'Grade de Notas & Uploads',
+                        desc: 'Lance resultados e faça o upload opcional de arquivos ou evidências das atividades práticas.',
+                      },
+                      {
+                        tab: 'kpis',
+                        label: 'KPIs de Turma',
+                        desc: 'Visualize gráficos de desempenho, taxas de proficiência e alunos que precisam de reforço.',
+                      },
+                      {
+                        tab: 'plano',
+                        label: 'Matriz Pedagógica',
+                        desc: 'Consulte e imprima os critérios de avaliação por capacidade de cada estudante.',
+                      },
+                      {
+                        tab: 'scanner',
+                        label: 'Scanner IA',
+                        desc: 'Envie foto ou PDF de provas aplicadas para correção assistida por inteligência artificial.',
+                      },
                     ].map(sub => (
-                      <NavLink
+                      <HelpTooltip
                         key={sub.tab}
-                        to={`/evaluation?tab=${sub.tab}`}
-                        className={`block px-2.5 py-1.5 rounded-md text-xs transition-colors ${
-                          isSubTabActive(sub.tab)
-                            ? 'bg-primary-fixed text-primary font-bold'
-                            : 'text-secondary hover:bg-surface-container hover:text-on-surface'
-                        }`}
+                        placement="right"
+                        className="w-full"
+                        title={sub.label}
+                        description={sub.desc}
                       >
-                        {sub.label}
-                      </NavLink>
+                        <NavLink
+                          to={`/evaluation?tab=${sub.tab}`}
+                          className={`block w-full px-2.5 py-1.5 rounded-md text-xs transition-colors ${
+                            isSubTabActive(sub.tab)
+                              ? 'bg-primary-fixed text-primary font-bold'
+                              : 'text-secondary hover:bg-surface-container hover:text-on-surface'
+                          }`}
+                        >
+                          {sub.label}
+                        </NavLink>
+                      </HelpTooltip>
                     ))}
                   </div>
                 )}
@@ -244,15 +324,22 @@ export function AppLayout() {
 
               {/* Administração & Sentinela de Segurança */}
               {isAdmin && (
-                <NavLink to="/admin" className={navItemClass}>
-                  <AppIcon name="shield" className="text-[1.25rem]" />
-                  <span className="font-label-md truncate flex-1">Configurações &amp; Admin</span>
-                  {openIncidentsCount > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-primary text-on-primary text-[10px] font-bold leading-none animate-pulse">
-                      {openIncidentsCount}
-                    </span>
-                  )}
-                </NavLink>
+                <HelpTooltip
+                  placement="right"
+                  className="w-full"
+                  title="Configurações, Usuários & Segurança"
+                  description="Aprove docentes, delegue Administradores, monitore alertas da Sentinela de Segurança e configure o motor Sentry AI Evergreen."
+                >
+                  <NavLink to="/admin" className={(p) => `w-full ${navItemClass(p)}`}>
+                    <AppIcon name="shield" className="text-[1.25rem]" />
+                    <span className="font-label-md truncate flex-1">Configurações &amp; Admin</span>
+                    {openIncidentsCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-primary text-on-primary text-[10px] font-bold leading-none animate-pulse">
+                        {openIncidentsCount}
+                      </span>
+                    )}
+                  </NavLink>
+                </HelpTooltip>
               )}
             </nav>
           </div>

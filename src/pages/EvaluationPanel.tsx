@@ -1,4 +1,5 @@
 import { AppIcon } from '../components/ui/AppIcon';
+import { HelpTooltip } from '../components/ui/HelpTooltip';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { db, isFirestoreReady, canUserViewPlan } from '../firebase/config';
@@ -1224,25 +1225,73 @@ export function EvaluationPanel() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-industrial-700 pb-3 print:hidden">
         <div className="flex flex-wrap bg-industrial-950 p-1 rounded-xl border border-industrial-700 self-start gap-1">
           {[
-            { id: 'atividades', label: 'Atividades por IA', icon: <Sparkles size={13} /> },
-            { id: 'lancamentos', label: 'Resultados & Entregas', icon: <ClipboardList size={13} /> },
-            { id: 'scanner', label: 'Scanner de Provas', icon: <Image size={13} /> },
-            { id: 'kpis', label: 'KPIs & Suporte', icon: <TrendingUp size={13} /> },
-            { id: 'relatorios', label: 'Impressão & Relatórios', icon: <Printer size={13} /> },
-            { id: 'plano', label: 'Plano de Ensino', icon: <BookOpen size={13} /> }
+            {
+              id: 'atividades',
+              label: 'Atividades por IA',
+              icon: <Sparkles size={13} />,
+              tipTitle: 'Atividades Teóricas & Práticas',
+              tipDesc:
+                'Crie ou gere com IA provas, trabalhos, pesquisas e atividades práticas calibradas com as competências do curso.',
+            },
+            {
+              id: 'lancamentos',
+              label: 'Resultados & Entregas',
+              icon: <ClipboardList size={13} />,
+              tipTitle: 'Lançar Notas & Upload Opcional',
+              tipDesc:
+                'Registre notas/conceitos dos alunos e, se desejar, faça o upload opcional de arquivos, fotos ou relatórios das atividades práticas.',
+            },
+            {
+              id: 'scanner',
+              label: 'Scanner de Provas',
+              icon: <Image size={13} />,
+              tipTitle: 'Correção Assistida por IA',
+              tipDesc:
+                'Envie a foto ou PDF de uma prova respondida para obter sugestão de correção e parecer pedagógico instantâneo.',
+            },
+            {
+              id: 'kpis',
+              label: 'KPIs & Suporte',
+              icon: <TrendingUp size={13} />,
+              tipTitle: 'Indicadores da Turma',
+              tipDesc:
+                'Acompanhe gráficos de rendimento, taxas de aprovação por critério e identifique rapidamente quem precisa de reforço.',
+            },
+            {
+              id: 'relatorios',
+              label: 'Impressão & Relatórios',
+              icon: <Printer size={13} />,
+              tipTitle: 'Baixar e Imprimir em A4',
+              tipDesc:
+                'Gere e imprima ou salve em PDF A4 suas atividades, provas, relatórios de entregas e boletins individuais dos alunos.',
+            },
+            {
+              id: 'plano',
+              label: 'Plano de Ensino',
+              icon: <BookOpen size={13} />,
+              tipTitle: 'Matriz Pedagógica & Critérios',
+              tipDesc:
+                'Visualize e imprima os critérios de avaliação por capacidade vinculados a esta unidade curricular.',
+            },
           ].map(tab => (
-            <button
+            <HelpTooltip
               key={tab.id}
-              onClick={() => handleTabChange(tab.id as EvaluationTab)}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                activeTab === tab.id 
-                  ? 'bg-primary text-white shadow-md' 
-                  : 'text-slate-400 hover:text-on-surface'
-              }`}
+              placement="bottom"
+              title={tab.tipTitle}
+              description={tab.tipDesc}
             >
-              {tab.icon}
-              {tab.label}
-            </button>
+              <button
+                onClick={() => handleTabChange(tab.id as EvaluationTab)}
+                className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'bg-primary text-white shadow-md'
+                    : 'text-slate-400 hover:text-on-surface'
+                }`}
+              >
+                {tab.icon}
+                {tab.label}
+              </button>
+            </HelpTooltip>
           ))}
         </div>
 

@@ -1,4 +1,5 @@
 import { AppIcon } from '../components/ui/AppIcon';
+import { HelpTooltip } from '../components/ui/HelpTooltip';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { db, isFirestoreReady, canUserViewPlan, canUserEditPlan } from '../firebase/config';
 import { orderBy, where, doc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
@@ -665,28 +666,40 @@ export function Schedules() {
 
       {/* Tabs Menu */}
       <div className="flex bg-surface-container-lowest p-1.5 rounded-xl shadow-sm w-fit gap-1">
-        <button
-          onClick={() => setActiveTab('cronograma')}
-          className={`px-5 py-2.5 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'cronograma' 
-              ? 'bg-primary-container text-on-primary-container shadow-xs' 
-              : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
-          }`}
+        <HelpTooltip
+          placement="bottom"
+          title="Cronograma por Carga Horária"
+          description="Distribui automaticamente as aulas do curso considerando carga horária, horas/dia, dias da semana e feriados. Permite exportar em Excel (.xlsx) ou imprimir em A4."
         >
-          <AppIcon name="timeline" className="text-[1.1rem]" />
-          Linha do Tempo Pedagógica
-        </button>
-        <button
-          onClick={() => setActiveTab('chamada')}
-          className={`px-5 py-2.5 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'chamada' 
-              ? 'bg-primary-container text-on-primary-container shadow-xs' 
-              : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
-          }`}
+          <button
+            onClick={() => setActiveTab('cronograma')}
+            className={`px-5 py-2.5 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'cronograma'
+                ? 'bg-primary-container text-on-primary-container shadow-xs'
+                : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
+            }`}
+          >
+            <AppIcon name="timeline" className="text-[1.1rem]" />
+            Linha do Tempo Pedagógica
+          </button>
+        </HelpTooltip>
+        <HelpTooltip
+          placement="bottom"
+          title="Chamada Inteligente por QR Code"
+          description="Registre presença e faltas dos alunos por data de aula manualmente ou lendo o QR Code de cada estudante."
         >
-          <AppIcon name="qr_code_scanner" className="text-[1.1rem]" />
-          Chamada Inteligente (QR Code)
-        </button>
+          <button
+            onClick={() => setActiveTab('chamada')}
+            className={`px-5 py-2.5 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'chamada'
+                ? 'bg-primary-container text-on-primary-container shadow-xs'
+                : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
+            }`}
+          >
+            <AppIcon name="qr_code_scanner" className="text-[1.1rem]" />
+            Chamada Inteligente (QR Code)
+          </button>
+        </HelpTooltip>
       </div>
 
       {loading ? (

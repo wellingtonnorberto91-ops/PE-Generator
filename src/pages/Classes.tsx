@@ -1,4 +1,5 @@
 import { AppIcon } from '../components/ui/AppIcon';
+import { HelpTooltip } from '../components/ui/HelpTooltip';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dropzone } from '../components/ui/Dropzone';
@@ -295,41 +296,60 @@ export function Classes() {
 
         <div className="flex flex-wrap items-center gap-space-sm">
           <div className="flex bg-surface-container-low p-1 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('turmas')}
-              className={`px-3.5 py-2 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeSubTab === 'turmas'
-                  ? 'bg-inverse-surface text-inverse-on-surface shadow-sm'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
+            <HelpTooltip
+              placement="bottom"
+              title="Turmas Planejadas & Plano de Curso"
+              description="Veja suas turmas cadastradas, envie novos Planos de Curso (PDF, Word ou Excel) e configure o horário de aulas (início, horas/dia e dias da semana)."
             >
-              <AppIcon name="groups" className="text-[1rem]" />
-              Turmas Planejadas
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('alunos')}
-              className={`px-3.5 py-2 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeSubTab === 'alunos'
-                  ? 'bg-inverse-surface text-inverse-on-surface shadow-sm'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('turmas')}
+                className={`px-3.5 py-2 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeSubTab === 'turmas'
+                    ? 'bg-inverse-surface text-inverse-on-surface shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <AppIcon name="groups" className="text-[1rem]" />
+                Turmas Planejadas
+              </button>
+            </HelpTooltip>
+            <HelpTooltip
+              placement="bottom"
+              title="Alunos da Turma & Dossiê Digital"
+              description="Cadastre ou importe a lista de alunos de cada turma (PDF, planilha ou manual) e registre o acompanhamento pedagógico, inclusive usando ditado por voz."
             >
-              <AppIcon name="folder_shared" className="text-[1rem]" />
-              Alunos &amp; Dossiê Digital
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('alunos')}
+                className={`px-3.5 py-2 rounded-lg font-label-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeSubTab === 'alunos'
+                    ? 'bg-inverse-surface text-inverse-on-surface shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <AppIcon name="folder_shared" className="text-[1rem]" />
+                Alunos &amp; Dossiê Digital
+              </button>
+            </HelpTooltip>
           </div>
 
           {!tempPlanData && activeSubTab === 'turmas' && (
-            <button
-              type="button"
-              onClick={() => setShowCreateArea(!showCreateArea)}
-              className="h-10 px-space-md rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md flex items-center gap-space-xs transition-all shadow-sm cursor-pointer"
+            <HelpTooltip
+              placement="bottom"
+              title="Upload do Plano de Curso / Nova Turma"
+              description="Clique aqui para abrir a área de upload do Plano de Curso (PDF, DOCX, XLSX ou TXT). A IA extrai automaticamente módulos, carga horária e competências."
+              tip="Você também pode criar a turma manualmente sem enviar arquivo."
             >
-              <AppIcon name={showCreateArea ? 'expand_less' : 'add'} className="text-[1.125rem]" />
-              <span>{showCreateArea ? 'Recolher Importação' : 'Nova Turma'}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setShowCreateArea(!showCreateArea)}
+                className="h-10 px-space-md rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-md flex items-center gap-space-xs transition-all shadow-sm cursor-pointer"
+              >
+                <AppIcon name={showCreateArea ? 'expand_less' : 'add'} className="text-[1.125rem]" />
+                <span>{showCreateArea ? 'Recolher Importação' : 'Nova Turma'}</span>
+              </button>
+            </HelpTooltip>
           )}
         </div>
       </section>
@@ -345,7 +365,12 @@ export function Classes() {
           
           <h2 className="text-lg font-medium text-on-surface mb-4 flex items-center gap-2">
             <BookOpen size={20} className="text-primary" />
-            Importação de Grade / Matriz
+            Upload do Plano de Curso / Matriz
+            <HelpTooltip
+              placement="right"
+              title="Onde colocar o Plano de Curso"
+              description="Arraste ou clique na caixa tracejada abaixo para enviar o arquivo oficial do Plano de Curso (PDF, Word, Excel ou TXT). Em seguida, basta informar data de início, horas/dia e dias da semana."
+            />
           </h2>
           
           {loading ? (
@@ -388,7 +413,14 @@ export function Classes() {
       {/* Checkout Engine Panel */}
       {tempPlanData && (
         <div className="bg-industrial-800 border border-primary/30 rounded-xl p-6 relative shadow-[0_0_15px_rgba(59,130,246,0.1)]">
-          <h2 className="text-xl font-medium text-on-surface mb-4">Configuração Logística da Turma</h2>
+          <h2 className="text-xl font-medium text-on-surface mb-4 flex items-center gap-2">
+            Configuração de Horário de Aulas &amp; Logística
+            <HelpTooltip
+              placement="right"
+              title="Onde definir o Horário de Aulas"
+              description="Informe o Nome da Turma, a Data de Início, quantas Horas por Dia ocorrem as aulas e selecione os Dias da Semana. O sistema calcula a data final descontando automaticamente os feriados do Calendário Escolar."
+            />
+          </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             <div className="space-y-4">
               <div>
